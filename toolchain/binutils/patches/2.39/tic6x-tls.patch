@@ -1,0 +1,1933 @@
+diff --git a/bfd/bfd-in2.h b/bfd/bfd-in2.h
+index 1f0f18a7e75..a8ad0acc2a1 100644
+--- a/bfd/bfd-in2.h
++++ b/bfd/bfd-in2.h
+@@ -4022,6 +4022,39 @@ the opcode.  */
+   BFD_RELOC_C6000_EHTYPE,
+   BFD_RELOC_C6000_PCR_H16,
+   BFD_RELOC_C6000_PCR_L16,
++  BFD_RELOC_C6000_TBR_U15_B,
++  BFD_RELOC_C6000_TBR_U15_H,
++  BFD_RELOC_C6000_TBR_U15_W,
++  BFD_RELOC_C6000_TBR_U15_D,
++  BFD_RELOC_C6000_TPR_S16,
++  BFD_RELOC_C6000_TPR_U15_B,
++  BFD_RELOC_C6000_TPR_U15_H,
++  BFD_RELOC_C6000_TPR_U15_W,
++  BFD_RELOC_C6000_TPR_U15_D,
++  BFD_RELOC_C6000_TPR_U32_B,
++  BFD_RELOC_C6000_TPR_U32_H,
++  BFD_RELOC_C6000_TPR_U32_W,
++  BFD_RELOC_C6000_TPR_U32_D,
++  BFD_RELOC_C6000_SBR_GOT_U15_W_TLSMOD,
++  BFD_RELOC_C6000_SBR_GOT_U15_W_TBR,
++  BFD_RELOC_C6000_SBR_GOT_U15_W_TPR_B,
++  BFD_RELOC_C6000_SBR_GOT_U15_W_TPR_H,
++  BFD_RELOC_C6000_SBR_GOT_U15_W_TPR_W,
++  BFD_RELOC_C6000_SBR_GOT_U15_W_TPR_D,
++  BFD_RELOC_C6000_SBR_GOT_L16_W_TLSMOD,
++  BFD_RELOC_C6000_SBR_GOT_L16_W_TBR,
++  BFD_RELOC_C6000_SBR_GOT_L16_W_TPR_B,
++  BFD_RELOC_C6000_SBR_GOT_L16_W_TPR_H,
++  BFD_RELOC_C6000_SBR_GOT_L16_W_TPR_W,
++  BFD_RELOC_C6000_SBR_GOT_L16_W_TPR_D,
++  BFD_RELOC_C6000_SBR_GOT_H16_W_TLSMOD,
++  BFD_RELOC_C6000_SBR_GOT_H16_W_TBR,
++  BFD_RELOC_C6000_SBR_GOT_H16_W_TPR_B,
++  BFD_RELOC_C6000_SBR_GOT_H16_W_TPR_H,
++  BFD_RELOC_C6000_SBR_GOT_H16_W_TPR_W,
++  BFD_RELOC_C6000_SBR_GOT_H16_W_TPR_D,
++  BFD_RELOC_C6000_TLSMOD,
++  BFD_RELOC_C6000_TBR_U32,
+   BFD_RELOC_C6000_ALIGN,
+   BFD_RELOC_C6000_FPHEAD,
+   BFD_RELOC_C6000_NOCMP,
+diff --git a/bfd/elf32-tic6x.c b/bfd/elf32-tic6x.c
+index 4150d2481c1..5fc22a4b446 100644
+--- a/bfd/elf32-tic6x.c
++++ b/bfd/elf32-tic6x.c
+@@ -53,6 +53,29 @@ struct elf32_tic6x_link_hash_table
+   asection *dsbt;
+ };
+ 
++/* Kinds of TLS GOT entries a symbol needs.  The initial-exec entry
++   (offset from the thread pointer) comes first, then the
++   general-dynamic pair (module ID, offset in the module's block).  */
++#define GOT_TLS_IE 1
++#define GOT_TLS_GD 2
++
++/* Size of the thread control block the thread pointer points to.  */
++#define TCB_SIZE 8
++
++struct elf32_tic6x_link_hash_entry
++{
++  struct elf_link_hash_entry root;
++
++  /* GOT_TLS_* bits.  */
++  unsigned char tls_type;
++
++  /* Offset of the TLS GOT entries; bit 0 set once they are filled.  */
++  bfd_vma tls_got_offset;
++};
++
++#define elf32_tic6x_hash_entry(ent) \
++  ((struct elf32_tic6x_link_hash_entry *) (ent))
++
+ /* Get the TI C6X ELF linker hash table from a link_info structure.  */
+ 
+ #define elf32_tic6x_hash_table(p) \
+@@ -112,6 +135,10 @@ struct elf32_tic6x_obj_tdata
+      This is a per-object flag to allow the assembler to generate REL
+      relocations for use in linker testcases.  */
+   bool use_rela_p;
++
++  /* GOT_TLS_* bits and TLS GOT offsets of the local symbols.  */
++  unsigned char *local_tls_type;
++  bfd_vma *local_tls_got_offsets;
+ };
+ 
+ #define elf32_tic6x_tdata(abfd) \
+@@ -391,51 +418,508 @@ static reloc_howto_type elf32_tic6x_howto_table[] =
+ 	 7,			/* bitpos */
+ 	 complain_overflow_dont,/* complain_on_overflow */
+ 	 bfd_elf_generic_reloc,	/* special_function */
+-	 "R_C6000_SBR_H16_H",	/* name */
++	 "R_C6000_SBR_H16_H",	/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0x007fff80,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_SBR_H16_W,	/* type */
++	 18,			/* rightshift */
++	 4,			/* size */
++	 16,			/* bitsize */
++	 false,			/* pc_relative */
++	 7,			/* bitpos */
++	 complain_overflow_dont,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_SBR_H16_W",	/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0x007fff80,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_SBR_GOT_U15_W,	/* type */
++	 2,			/* rightshift */
++	 4,			/* size */
++	 15,			/* bitsize */
++	 false,			/* pc_relative */
++	 8,			/* bitpos */
++	 complain_overflow_unsigned,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_SBR_GOT_U15_W",/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0x007fff00,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_SBR_GOT_L16_W,	/* type */
++	 2,			/* rightshift */
++	 4,			/* size */
++	 16,			/* bitsize */
++	 false,			/* pc_relative */
++	 7,			/* bitpos */
++	 complain_overflow_dont,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_SBR_GOT_L16_W",/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0x007fff80,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_SBR_GOT_H16_W,	/* type */
++	 18,			/* rightshift */
++	 4,			/* size */
++	 16,			/* bitsize */
++	 false,			/* pc_relative */
++	 7,			/* bitpos */
++	 complain_overflow_dont,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_SBR_GOT_H16_W",/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0x007fff80,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_DSBT_INDEX,	/* type */
++	 0,			/* rightshift */
++	 4,			/* size */
++	 15,			/* bitsize */
++	 false,			/* pc_relative */
++	 8,			/* bitpos */
++	 complain_overflow_unsigned,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_DSBT_INDEX",	/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0x007fff00,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_PREL31,	/* type */
++	 1,			/* rightshift */
++	 4,			/* size */
++	 31,			/* bitsize */
++	 true,			/* pc_relative */
++	 0,			/* bitpos */
++	 complain_overflow_dont,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_PREL31",	/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0x7fffffff,		/* dst_mask */
++	 true),			/* pcrel_offset */
++  HOWTO (R_C6000_COPY,		/* type */
++	 0,			/* rightshift */
++	 4,			/* size */
++	 32,			/* bitsize */
++	 false,			/* pc_relative */
++	 0,			/* bitpos */
++	 complain_overflow_dont,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_COPY",	/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0xffffffff,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_JUMP_SLOT,	/* type */
++	 0,			/* rightshift */
++	 4,			/* size */
++	 32,			/* bitsize */
++	 false,			/* pc_relative */
++	 0,			/* bitpos */
++	 complain_overflow_dont,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_JUMP_SLOT",	/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0xffffffff,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_EHTYPE,	/* type */
++	 0,			/* rightshift */
++	 4,			/* size */
++	 32,			/* bitsize */
++	 false,			/* pc_relative */
++	 0,			/* bitpos */
++	 complain_overflow_dont,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_EHTYPE",	/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0xffffffff,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_PCR_H16,	/* type */
++	 16,			/* rightshift */
++	 4,			/* size */
++	 16,			/* bitsize */
++	 true,			/* pc_relative */
++	 7,			/* bitpos */
++	 complain_overflow_dont,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_PCR_H16",	/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0x007fff80,		/* dst_mask */
++	 true),			/* pcrel_offset */
++  HOWTO (R_C6000_PCR_L16,	/* type */
++	 0,			/* rightshift */
++	 4,			/* size */
++	 16,			/* bitsize */
++	 true,			/* pc_relative */
++	 7,			/* bitpos */
++	 complain_overflow_dont,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_PCR_L16",	/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0x007fff80,		/* dst_mask */
++	 true),			/* pcrel_offset */
++  EMPTY_HOWTO (31),
++  EMPTY_HOWTO (32),
++  HOWTO (R_C6000_TBR_U15_B,	/* type */
++	 0,			/* rightshift */
++	 4,			/* size */
++	 15,			/* bitsize */
++	 false,			/* pc_relative */
++	 7,			/* bitpos */
++	 complain_overflow_unsigned,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_TBR_U15_B",/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0x003fff80,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_TBR_U15_H,	/* type */
++	 1,			/* rightshift */
++	 4,			/* size */
++	 15,			/* bitsize */
++	 false,			/* pc_relative */
++	 7,			/* bitpos */
++	 complain_overflow_unsigned,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_TBR_U15_H",/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0x003fff80,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_TBR_U15_W,	/* type */
++	 2,			/* rightshift */
++	 4,			/* size */
++	 15,			/* bitsize */
++	 false,			/* pc_relative */
++	 7,			/* bitpos */
++	 complain_overflow_unsigned,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_TBR_U15_W",/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0x003fff80,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_TBR_U15_D,	/* type */
++	 3,			/* rightshift */
++	 4,			/* size */
++	 15,			/* bitsize */
++	 false,			/* pc_relative */
++	 7,			/* bitpos */
++	 complain_overflow_unsigned,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_TBR_U15_D",/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0x003fff80,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_TPR_S16,	/* type */
++	 0,			/* rightshift */
++	 4,			/* size */
++	 16,			/* bitsize */
++	 false,			/* pc_relative */
++	 7,			/* bitpos */
++	 complain_overflow_signed,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_TPR_S16",/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0x007fff80,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_TPR_U15_B,	/* type */
++	 0,			/* rightshift */
++	 4,			/* size */
++	 15,			/* bitsize */
++	 false,			/* pc_relative */
++	 7,			/* bitpos */
++	 complain_overflow_unsigned,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_TPR_U15_B",/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0x003fff80,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_TPR_U15_H,	/* type */
++	 1,			/* rightshift */
++	 4,			/* size */
++	 15,			/* bitsize */
++	 false,			/* pc_relative */
++	 7,			/* bitpos */
++	 complain_overflow_unsigned,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_TPR_U15_H",/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0x003fff80,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_TPR_U15_W,	/* type */
++	 2,			/* rightshift */
++	 4,			/* size */
++	 15,			/* bitsize */
++	 false,			/* pc_relative */
++	 7,			/* bitpos */
++	 complain_overflow_unsigned,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_TPR_U15_W",/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0x003fff80,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_TPR_U15_D,	/* type */
++	 3,			/* rightshift */
++	 4,			/* size */
++	 15,			/* bitsize */
++	 false,			/* pc_relative */
++	 7,			/* bitpos */
++	 complain_overflow_unsigned,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_TPR_U15_D",/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0x003fff80,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_TPR_U32_B,	/* type */
++	 0,			/* rightshift */
++	 4,			/* size */
++	 32,			/* bitsize */
++	 false,			/* pc_relative */
++	 0,			/* bitpos */
++	 complain_overflow_dont,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_TPR_U32_B",/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0xffffffff,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_TPR_U32_H,	/* type */
++	 1,			/* rightshift */
++	 4,			/* size */
++	 32,			/* bitsize */
++	 false,			/* pc_relative */
++	 0,			/* bitpos */
++	 complain_overflow_dont,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_TPR_U32_H",/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0xffffffff,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_TPR_U32_W,	/* type */
++	 2,			/* rightshift */
++	 4,			/* size */
++	 32,			/* bitsize */
++	 false,			/* pc_relative */
++	 0,			/* bitpos */
++	 complain_overflow_dont,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_TPR_U32_W",/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0xffffffff,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_TPR_U32_D,	/* type */
++	 3,			/* rightshift */
++	 4,			/* size */
++	 32,			/* bitsize */
++	 false,			/* pc_relative */
++	 0,			/* bitpos */
++	 complain_overflow_dont,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_TPR_U32_D",/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0xffffffff,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_SBR_GOT_U15_W_TLSMOD,	/* type */
++	 2,			/* rightshift */
++	 4,			/* size */
++	 15,			/* bitsize */
++	 false,			/* pc_relative */
++	 8,			/* bitpos */
++	 complain_overflow_unsigned,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_SBR_GOT_U15_W_TLSMOD",/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0x007fff00,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_SBR_GOT_U15_W_TBR,	/* type */
++	 2,			/* rightshift */
++	 4,			/* size */
++	 15,			/* bitsize */
++	 false,			/* pc_relative */
++	 8,			/* bitpos */
++	 complain_overflow_unsigned,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_SBR_GOT_U15_W_TBR",/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0x007fff00,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_SBR_GOT_U15_W_TPR_B,	/* type */
++	 2,			/* rightshift */
++	 4,			/* size */
++	 15,			/* bitsize */
++	 false,			/* pc_relative */
++	 8,			/* bitpos */
++	 complain_overflow_unsigned,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_SBR_GOT_U15_W_TPR_B",/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0x007fff00,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_SBR_GOT_U15_W_TPR_H,	/* type */
++	 2,			/* rightshift */
++	 4,			/* size */
++	 15,			/* bitsize */
++	 false,			/* pc_relative */
++	 8,			/* bitpos */
++	 complain_overflow_unsigned,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_SBR_GOT_U15_W_TPR_H",/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0x007fff00,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_SBR_GOT_U15_W_TPR_W,	/* type */
++	 2,			/* rightshift */
++	 4,			/* size */
++	 15,			/* bitsize */
++	 false,			/* pc_relative */
++	 8,			/* bitpos */
++	 complain_overflow_unsigned,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_SBR_GOT_U15_W_TPR_W",/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0x007fff00,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_SBR_GOT_U15_W_TPR_D,	/* type */
++	 2,			/* rightshift */
++	 4,			/* size */
++	 15,			/* bitsize */
++	 false,			/* pc_relative */
++	 8,			/* bitpos */
++	 complain_overflow_unsigned,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_SBR_GOT_U15_W_TPR_D",/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0x007fff00,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_SBR_GOT_L16_W_TLSMOD,	/* type */
++	 2,			/* rightshift */
++	 4,			/* size */
++	 16,			/* bitsize */
++	 false,			/* pc_relative */
++	 7,			/* bitpos */
++	 complain_overflow_dont,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_SBR_GOT_L16_W_TLSMOD",/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0x007fff80,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_SBR_GOT_L16_W_TBR,	/* type */
++	 2,			/* rightshift */
++	 4,			/* size */
++	 16,			/* bitsize */
++	 false,			/* pc_relative */
++	 7,			/* bitpos */
++	 complain_overflow_dont,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_SBR_GOT_L16_W_TBR",/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0x007fff80,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_SBR_GOT_L16_W_TPR_B,	/* type */
++	 2,			/* rightshift */
++	 4,			/* size */
++	 16,			/* bitsize */
++	 false,			/* pc_relative */
++	 7,			/* bitpos */
++	 complain_overflow_dont,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_SBR_GOT_L16_W_TPR_B",/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0x007fff80,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_SBR_GOT_L16_W_TPR_H,	/* type */
++	 2,			/* rightshift */
++	 4,			/* size */
++	 16,			/* bitsize */
++	 false,			/* pc_relative */
++	 7,			/* bitpos */
++	 complain_overflow_dont,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_SBR_GOT_L16_W_TPR_H",/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0x007fff80,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_SBR_GOT_L16_W_TPR_W,	/* type */
++	 2,			/* rightshift */
++	 4,			/* size */
++	 16,			/* bitsize */
++	 false,			/* pc_relative */
++	 7,			/* bitpos */
++	 complain_overflow_dont,/* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_C6000_SBR_GOT_L16_W_TPR_W",/* name */
+ 	 false,			/* partial_inplace */
+ 	 0,			/* src_mask */
+ 	 0x007fff80,		/* dst_mask */
+ 	 false),		/* pcrel_offset */
+-  HOWTO (R_C6000_SBR_H16_W,	/* type */
+-	 18,			/* rightshift */
++  HOWTO (R_C6000_SBR_GOT_L16_W_TPR_D,	/* type */
++	 2,			/* rightshift */
+ 	 4,			/* size */
+ 	 16,			/* bitsize */
+ 	 false,			/* pc_relative */
+ 	 7,			/* bitpos */
+ 	 complain_overflow_dont,/* complain_on_overflow */
+ 	 bfd_elf_generic_reloc,	/* special_function */
+-	 "R_C6000_SBR_H16_W",	/* name */
++	 "R_C6000_SBR_GOT_L16_W_TPR_D",/* name */
+ 	 false,			/* partial_inplace */
+ 	 0,			/* src_mask */
+ 	 0x007fff80,		/* dst_mask */
+ 	 false),		/* pcrel_offset */
+-  HOWTO (R_C6000_SBR_GOT_U15_W,	/* type */
+-	 2,			/* rightshift */
++  HOWTO (R_C6000_SBR_GOT_H16_W_TLSMOD,	/* type */
++	 18,			/* rightshift */
+ 	 4,			/* size */
+-	 15,			/* bitsize */
++	 16,			/* bitsize */
+ 	 false,			/* pc_relative */
+-	 8,			/* bitpos */
+-	 complain_overflow_unsigned,/* complain_on_overflow */
++	 7,			/* bitpos */
++	 complain_overflow_dont,/* complain_on_overflow */
+ 	 bfd_elf_generic_reloc,	/* special_function */
+-	 "R_C6000_SBR_GOT_U15_W",/* name */
++	 "R_C6000_SBR_GOT_H16_W_TLSMOD",/* name */
+ 	 false,			/* partial_inplace */
+ 	 0,			/* src_mask */
+-	 0x007fff00,		/* dst_mask */
++	 0x007fff80,		/* dst_mask */
+ 	 false),		/* pcrel_offset */
+-  HOWTO (R_C6000_SBR_GOT_L16_W,	/* type */
+-	 2,			/* rightshift */
++  HOWTO (R_C6000_SBR_GOT_H16_W_TBR,	/* type */
++	 18,			/* rightshift */
+ 	 4,			/* size */
+ 	 16,			/* bitsize */
+ 	 false,			/* pc_relative */
+ 	 7,			/* bitpos */
+ 	 complain_overflow_dont,/* complain_on_overflow */
+ 	 bfd_elf_generic_reloc,	/* special_function */
+-	 "R_C6000_SBR_GOT_L16_W",/* name */
++	 "R_C6000_SBR_GOT_H16_W_TBR",/* name */
+ 	 false,			/* partial_inplace */
+ 	 0,			/* src_mask */
+ 	 0x007fff80,		/* dst_mask */
+ 	 false),		/* pcrel_offset */
+-  HOWTO (R_C6000_SBR_GOT_H16_W,	/* type */
++  HOWTO (R_C6000_SBR_GOT_H16_W_TPR_B,	/* type */
+ 	 18,			/* rightshift */
+ 	 4,			/* size */
+ 	 16,			/* bitsize */
+@@ -443,51 +927,51 @@ static reloc_howto_type elf32_tic6x_howto_table[] =
+ 	 7,			/* bitpos */
+ 	 complain_overflow_dont,/* complain_on_overflow */
+ 	 bfd_elf_generic_reloc,	/* special_function */
+-	 "R_C6000_SBR_GOT_H16_W",/* name */
++	 "R_C6000_SBR_GOT_H16_W_TPR_B",/* name */
+ 	 false,			/* partial_inplace */
+ 	 0,			/* src_mask */
+ 	 0x007fff80,		/* dst_mask */
+ 	 false),		/* pcrel_offset */
+-  HOWTO (R_C6000_DSBT_INDEX,	/* type */
+-	 0,			/* rightshift */
++  HOWTO (R_C6000_SBR_GOT_H16_W_TPR_H,	/* type */
++	 18,			/* rightshift */
+ 	 4,			/* size */
+-	 15,			/* bitsize */
++	 16,			/* bitsize */
+ 	 false,			/* pc_relative */
+-	 8,			/* bitpos */
+-	 complain_overflow_unsigned,/* complain_on_overflow */
++	 7,			/* bitpos */
++	 complain_overflow_dont,/* complain_on_overflow */
+ 	 bfd_elf_generic_reloc,	/* special_function */
+-	 "R_C6000_DSBT_INDEX",	/* name */
++	 "R_C6000_SBR_GOT_H16_W_TPR_H",/* name */
+ 	 false,			/* partial_inplace */
+ 	 0,			/* src_mask */
+-	 0x007fff00,		/* dst_mask */
++	 0x007fff80,		/* dst_mask */
+ 	 false),		/* pcrel_offset */
+-  HOWTO (R_C6000_PREL31,	/* type */
+-	 1,			/* rightshift */
++  HOWTO (R_C6000_SBR_GOT_H16_W_TPR_W,	/* type */
++	 18,			/* rightshift */
+ 	 4,			/* size */
+-	 31,			/* bitsize */
+-	 true,			/* pc_relative */
+-	 0,			/* bitpos */
++	 16,			/* bitsize */
++	 false,			/* pc_relative */
++	 7,			/* bitpos */
+ 	 complain_overflow_dont,/* complain_on_overflow */
+ 	 bfd_elf_generic_reloc,	/* special_function */
+-	 "R_C6000_PREL31",	/* name */
++	 "R_C6000_SBR_GOT_H16_W_TPR_W",/* name */
+ 	 false,			/* partial_inplace */
+ 	 0,			/* src_mask */
+-	 0x7fffffff,		/* dst_mask */
+-	 true),			/* pcrel_offset */
+-  HOWTO (R_C6000_COPY,		/* type */
+-	 0,			/* rightshift */
++	 0x007fff80,		/* dst_mask */
++	 false),		/* pcrel_offset */
++  HOWTO (R_C6000_SBR_GOT_H16_W_TPR_D,	/* type */
++	 18,			/* rightshift */
+ 	 4,			/* size */
+-	 32,			/* bitsize */
++	 16,			/* bitsize */
+ 	 false,			/* pc_relative */
+-	 0,			/* bitpos */
++	 7,			/* bitpos */
+ 	 complain_overflow_dont,/* complain_on_overflow */
+ 	 bfd_elf_generic_reloc,	/* special_function */
+-	 "R_C6000_COPY",	/* name */
++	 "R_C6000_SBR_GOT_H16_W_TPR_D",/* name */
+ 	 false,			/* partial_inplace */
+ 	 0,			/* src_mask */
+-	 0xffffffff,		/* dst_mask */
++	 0x007fff80,		/* dst_mask */
+ 	 false),		/* pcrel_offset */
+-  HOWTO (R_C6000_JUMP_SLOT,	/* type */
++  HOWTO (R_C6000_TLSMOD,	/* type */
+ 	 0,			/* rightshift */
+ 	 4,			/* size */
+ 	 32,			/* bitsize */
+@@ -495,12 +979,12 @@ static reloc_howto_type elf32_tic6x_howto_table[] =
+ 	 0,			/* bitpos */
+ 	 complain_overflow_dont,/* complain_on_overflow */
+ 	 bfd_elf_generic_reloc,	/* special_function */
+-	 "R_C6000_JUMP_SLOT",	/* name */
++	 "R_C6000_TLSMOD",/* name */
+ 	 false,			/* partial_inplace */
+ 	 0,			/* src_mask */
+ 	 0xffffffff,		/* dst_mask */
+ 	 false),		/* pcrel_offset */
+-  HOWTO (R_C6000_EHTYPE,	/* type */
++  HOWTO (R_C6000_TBR_U32,	/* type */
+ 	 0,			/* rightshift */
+ 	 4,			/* size */
+ 	 32,			/* bitsize */
+@@ -508,72 +992,11 @@ static reloc_howto_type elf32_tic6x_howto_table[] =
+ 	 0,			/* bitpos */
+ 	 complain_overflow_dont,/* complain_on_overflow */
+ 	 bfd_elf_generic_reloc,	/* special_function */
+-	 "R_C6000_EHTYPE",	/* name */
++	 "R_C6000_TBR_U32",/* name */
+ 	 false,			/* partial_inplace */
+ 	 0,			/* src_mask */
+ 	 0xffffffff,		/* dst_mask */
+ 	 false),		/* pcrel_offset */
+-  HOWTO (R_C6000_PCR_H16,	/* type */
+-	 16,			/* rightshift */
+-	 4,			/* size */
+-	 16,			/* bitsize */
+-	 true,			/* pc_relative */
+-	 7,			/* bitpos */
+-	 complain_overflow_dont,/* complain_on_overflow */
+-	 bfd_elf_generic_reloc,	/* special_function */
+-	 "R_C6000_PCR_H16",	/* name */
+-	 false,			/* partial_inplace */
+-	 0,			/* src_mask */
+-	 0x007fff80,		/* dst_mask */
+-	 true),			/* pcrel_offset */
+-  HOWTO (R_C6000_PCR_L16,	/* type */
+-	 0,			/* rightshift */
+-	 4,			/* size */
+-	 16,			/* bitsize */
+-	 true,			/* pc_relative */
+-	 7,			/* bitpos */
+-	 complain_overflow_dont,/* complain_on_overflow */
+-	 bfd_elf_generic_reloc,	/* special_function */
+-	 "R_C6000_PCR_L16",	/* name */
+-	 false,			/* partial_inplace */
+-	 0,			/* src_mask */
+-	 0x007fff80,		/* dst_mask */
+-	 true),			/* pcrel_offset */
+-  EMPTY_HOWTO (31),
+-  EMPTY_HOWTO (32),
+-  EMPTY_HOWTO (33),
+-  EMPTY_HOWTO (34),
+-  EMPTY_HOWTO (35),
+-  EMPTY_HOWTO (36),
+-  EMPTY_HOWTO (37),
+-  EMPTY_HOWTO (38),
+-  EMPTY_HOWTO (39),
+-  EMPTY_HOWTO (40),
+-  EMPTY_HOWTO (41),
+-  EMPTY_HOWTO (42),
+-  EMPTY_HOWTO (43),
+-  EMPTY_HOWTO (44),
+-  EMPTY_HOWTO (45),
+-  EMPTY_HOWTO (46),
+-  EMPTY_HOWTO (47),
+-  EMPTY_HOWTO (48),
+-  EMPTY_HOWTO (49),
+-  EMPTY_HOWTO (50),
+-  EMPTY_HOWTO (51),
+-  EMPTY_HOWTO (52),
+-  EMPTY_HOWTO (53),
+-  EMPTY_HOWTO (54),
+-  EMPTY_HOWTO (55),
+-  EMPTY_HOWTO (56),
+-  EMPTY_HOWTO (57),
+-  EMPTY_HOWTO (58),
+-  EMPTY_HOWTO (59),
+-  EMPTY_HOWTO (60),
+-  EMPTY_HOWTO (61),
+-  EMPTY_HOWTO (62),
+-  EMPTY_HOWTO (63),
+-  EMPTY_HOWTO (64),
+-  EMPTY_HOWTO (65),
+   EMPTY_HOWTO (66),
+   EMPTY_HOWTO (67),
+   EMPTY_HOWTO (68),
+@@ -1427,6 +1850,39 @@ static const tic6x_reloc_map elf32_tic6x_reloc_map[] =
+     { BFD_RELOC_C6000_EHTYPE, R_C6000_EHTYPE },
+     { BFD_RELOC_C6000_PCR_H16, R_C6000_PCR_H16 },
+     { BFD_RELOC_C6000_PCR_L16, R_C6000_PCR_L16 },
++    { BFD_RELOC_C6000_TBR_U15_B, R_C6000_TBR_U15_B },
++    { BFD_RELOC_C6000_TBR_U15_H, R_C6000_TBR_U15_H },
++    { BFD_RELOC_C6000_TBR_U15_W, R_C6000_TBR_U15_W },
++    { BFD_RELOC_C6000_TBR_U15_D, R_C6000_TBR_U15_D },
++    { BFD_RELOC_C6000_TPR_S16, R_C6000_TPR_S16 },
++    { BFD_RELOC_C6000_TPR_U15_B, R_C6000_TPR_U15_B },
++    { BFD_RELOC_C6000_TPR_U15_H, R_C6000_TPR_U15_H },
++    { BFD_RELOC_C6000_TPR_U15_W, R_C6000_TPR_U15_W },
++    { BFD_RELOC_C6000_TPR_U15_D, R_C6000_TPR_U15_D },
++    { BFD_RELOC_C6000_TPR_U32_B, R_C6000_TPR_U32_B },
++    { BFD_RELOC_C6000_TPR_U32_H, R_C6000_TPR_U32_H },
++    { BFD_RELOC_C6000_TPR_U32_W, R_C6000_TPR_U32_W },
++    { BFD_RELOC_C6000_TPR_U32_D, R_C6000_TPR_U32_D },
++    { BFD_RELOC_C6000_SBR_GOT_U15_W_TLSMOD, R_C6000_SBR_GOT_U15_W_TLSMOD },
++    { BFD_RELOC_C6000_SBR_GOT_U15_W_TBR, R_C6000_SBR_GOT_U15_W_TBR },
++    { BFD_RELOC_C6000_SBR_GOT_U15_W_TPR_B, R_C6000_SBR_GOT_U15_W_TPR_B },
++    { BFD_RELOC_C6000_SBR_GOT_U15_W_TPR_H, R_C6000_SBR_GOT_U15_W_TPR_H },
++    { BFD_RELOC_C6000_SBR_GOT_U15_W_TPR_W, R_C6000_SBR_GOT_U15_W_TPR_W },
++    { BFD_RELOC_C6000_SBR_GOT_U15_W_TPR_D, R_C6000_SBR_GOT_U15_W_TPR_D },
++    { BFD_RELOC_C6000_SBR_GOT_L16_W_TLSMOD, R_C6000_SBR_GOT_L16_W_TLSMOD },
++    { BFD_RELOC_C6000_SBR_GOT_L16_W_TBR, R_C6000_SBR_GOT_L16_W_TBR },
++    { BFD_RELOC_C6000_SBR_GOT_L16_W_TPR_B, R_C6000_SBR_GOT_L16_W_TPR_B },
++    { BFD_RELOC_C6000_SBR_GOT_L16_W_TPR_H, R_C6000_SBR_GOT_L16_W_TPR_H },
++    { BFD_RELOC_C6000_SBR_GOT_L16_W_TPR_W, R_C6000_SBR_GOT_L16_W_TPR_W },
++    { BFD_RELOC_C6000_SBR_GOT_L16_W_TPR_D, R_C6000_SBR_GOT_L16_W_TPR_D },
++    { BFD_RELOC_C6000_SBR_GOT_H16_W_TLSMOD, R_C6000_SBR_GOT_H16_W_TLSMOD },
++    { BFD_RELOC_C6000_SBR_GOT_H16_W_TBR, R_C6000_SBR_GOT_H16_W_TBR },
++    { BFD_RELOC_C6000_SBR_GOT_H16_W_TPR_B, R_C6000_SBR_GOT_H16_W_TPR_B },
++    { BFD_RELOC_C6000_SBR_GOT_H16_W_TPR_H, R_C6000_SBR_GOT_H16_W_TPR_H },
++    { BFD_RELOC_C6000_SBR_GOT_H16_W_TPR_W, R_C6000_SBR_GOT_H16_W_TPR_W },
++    { BFD_RELOC_C6000_SBR_GOT_H16_W_TPR_D, R_C6000_SBR_GOT_H16_W_TPR_D },
++    { BFD_RELOC_C6000_TLSMOD, R_C6000_TLSMOD },
++    { BFD_RELOC_C6000_TBR_U32, R_C6000_TBR_U32 },
+     { BFD_RELOC_C6000_ALIGN, R_C6000_ALIGN },
+     { BFD_RELOC_C6000_FPHEAD, R_C6000_FPHEAD },
+     { BFD_RELOC_C6000_NOCMP, R_C6000_NOCMP }
+@@ -1549,6 +2005,46 @@ elf32_tic6x_set_use_rela_p (bfd *abfd, bool use_rela_p)
+   elf32_tic6x_tdata (abfd)->use_rela_p = use_rela_p;
+ }
+ 
++/* Create an entry in a C6X ELF linker hash table.  */
++
++static struct bfd_hash_entry *
++elf32_tic6x_link_hash_newfunc (struct bfd_hash_entry *entry,
++			       struct bfd_hash_table *table,
++			       const char *string)
++{
++  if (entry == NULL)
++    {
++      entry = bfd_hash_allocate (table,
++				 sizeof (struct elf32_tic6x_link_hash_entry));
++      if (entry == NULL)
++	return entry;
++    }
++
++  entry = _bfd_elf_link_hash_newfunc (entry, table, string);
++  if (entry != NULL)
++    {
++      struct elf32_tic6x_link_hash_entry *eh;
++
++      eh = (struct elf32_tic6x_link_hash_entry *) entry;
++      eh->tls_type = 0;
++      eh->tls_got_offset = (bfd_vma) -1;
++    }
++
++  return entry;
++}
++
++/* Copy the TLS GOT needs of an indirect symbol to the one it points to.  */
++
++static void
++elf32_tic6x_copy_indirect_symbol (struct bfd_link_info *info,
++				  struct elf_link_hash_entry *dir,
++				  struct elf_link_hash_entry *ind)
++{
++  elf32_tic6x_hash_entry (dir)->tls_type
++    |= elf32_tic6x_hash_entry (ind)->tls_type;
++  _bfd_elf_link_hash_copy_indirect (info, dir, ind);
++}
++
+ /* Create a C6X ELF linker hash table.  */
+ 
+ static struct bfd_link_hash_table *
+@@ -1562,8 +2058,8 @@ elf32_tic6x_link_hash_table_create (bfd *abfd)
+     return NULL;
+ 
+   if (!_bfd_elf_link_hash_table_init (&ret->elf, abfd,
+-				      _bfd_elf_link_hash_newfunc,
+-				      sizeof (struct elf_link_hash_entry),
++				      elf32_tic6x_link_hash_newfunc,
++				      sizeof (struct elf32_tic6x_link_hash_entry),
+ 				      TIC6X_ELF_DATA))
+     {
+       free (ret);
+@@ -2147,6 +2643,82 @@ elf32_tic6x_link_omit_section_dynsym (bfd *output_bfd ATTRIBUTE_UNUSED,
+     }
+ }
+ 
++/* Whether TLS references to H (NULL for a local symbol) resolve within
++   the output file.  */
++
++static bool
++elf32_tic6x_tls_local (struct bfd_link_info *info,
++		       struct elf_link_hash_entry *h)
++{
++  return h == NULL || h->dynindx == -1 || SYMBOL_REFERENCES_LOCAL (info, h);
++}
++
++/* Number of dynamic relocations the TLS GOT entries TLS_TYPE of H need.  */
++
++static int
++elf32_tic6x_tls_dynrelocs (struct bfd_link_info *info,
++			   struct elf_link_hash_entry *h, int tls_type)
++{
++  bool local;
++  int n = 0;
++
++  if (!elf_hash_table (info)->dynamic_sections_created)
++    return 0;
++
++  local = elf32_tic6x_tls_local (info, h);
++  if ((tls_type & GOT_TLS_IE) && (bfd_link_dll (info) || !local))
++    n++;
++  if (tls_type & GOT_TLS_GD)
++    n += local ? 1 : 2;
++  return n;
++}
++
++/* Offset of ADDRESS in the TLS template from the start of the TLS block.  */
++
++static bfd_vma
++elf32_tic6x_dtpoff (struct bfd_link_info *info, bfd_vma address)
++{
++  asection *tls_sec = elf_hash_table (info)->tls_sec;
++
++  if (tls_sec == NULL)
++    return 0;
++  return address - tls_sec->vma;
++}
++
++/* Offset of ADDRESS in the TLS template from the thread pointer, which
++   points to a TCB_SIZE control block followed by the executable's TLS
++   block.  */
++
++static bfd_vma
++elf32_tic6x_tpoff (struct bfd_link_info *info, bfd_vma address)
++{
++  asection *tls_sec = elf_hash_table (info)->tls_sec;
++
++  if (tls_sec == NULL)
++    return 0;
++  return (address - tls_sec->vma
++	  + align_power ((bfd_vma) TCB_SIZE, tls_sec->alignment_power));
++}
++
++/* Create a dynamic reloc of type R_TYPE against dynamic symbol INDX for
++   the GOT entry at OFFSET.  */
++
++static void
++elf32_tic6x_make_tls_dynreloc (bfd *output_bfd,
++			       struct elf32_tic6x_link_hash_table *htab,
++			       bfd_vma offset, int r_type, long indx,
++			       bfd_vma addend)
++{
++  asection *sgot = htab->elf.sgot;
++  Elf_Internal_Rela outrel;
++
++  bfd_put_32 (output_bfd, 0, sgot->contents + offset);
++  outrel.r_offset = sgot->output_section->vma + sgot->output_offset + offset;
++  outrel.r_info = ELF32_R_INFO (indx, r_type);
++  outrel.r_addend = addend;
++  elf32_tic6x_install_rela (output_bfd, htab->elf.srelgot, &outrel);
++}
++
+ static int
+ elf32_tic6x_relocate_section (bfd *output_bfd,
+ 			      struct bfd_link_info *info,
+@@ -2564,6 +3136,139 @@ elf32_tic6x_relocate_section (bfd *output_bfd,
+ 	    }
+ 	  break;
+ 
++	case R_C6000_TPR_U15_B:
++	case R_C6000_TPR_U15_H:
++	case R_C6000_TPR_U15_W:
++	case R_C6000_TPR_U15_D:
++	case R_C6000_TPR_S16:
++	  if (bfd_link_dll (info) || !elf32_tic6x_tls_local (info, h))
++	    {
++	      _bfd_error_handler
++		/* xgettext:c-format */
++		(_("%pB: relocation %s against `%s' can only be used for "
++		   "a symbol of the executable"),
++		 input_bfd, howto->name,
++		 h ? h->root.root.string : _("a local symbol"));
++	      bfd_set_error (bfd_error_bad_value);
++	      ok = false;
++	      continue;
++	    }
++	  if (r_type == R_C6000_TPR_S16
++	      && h != NULL && h->root.type == bfd_link_hash_undefweak)
++	    relocation = (bfd_vma) -1 - rel->r_addend;
++	  else
++	    relocation = elf32_tic6x_tpoff (info, relocation);
++	  break;
++
++	case R_C6000_TBR_U15_B:
++	case R_C6000_TBR_U15_H:
++	case R_C6000_TBR_U15_W:
++	case R_C6000_TBR_U15_D:
++	  relocation = elf32_tic6x_dtpoff (info, relocation);
++	  break;
++
++	case R_C6000_SBR_GOT_U15_W_TPR_B:
++	case R_C6000_SBR_GOT_L16_W_TPR_B:
++	case R_C6000_SBR_GOT_H16_W_TPR_B:
++	case R_C6000_SBR_GOT_U15_W_TLSMOD:
++	case R_C6000_SBR_GOT_L16_W_TLSMOD:
++	case R_C6000_SBR_GOT_H16_W_TLSMOD:
++	case R_C6000_SBR_GOT_U15_W_TBR:
++	case R_C6000_SBR_GOT_L16_W_TBR:
++	case R_C6000_SBR_GOT_H16_W_TBR:
++	  {
++	    bool local = elf32_tic6x_tls_local (info, h);
++	    long indx = local ? 0 : h->dynindx;
++	    bool dyn = htab->elf.dynamic_sections_created;
++	    asection *sgot = htab->elf.sgot;
++	    bfd_vma *offp;
++	    int tls_type;
++
++	    if (h != NULL)
++	      {
++		offp = &elf32_tic6x_hash_entry (h)->tls_got_offset;
++		tls_type = elf32_tic6x_hash_entry (h)->tls_type;
++	      }
++	    else
++	      {
++		offp = (&elf32_tic6x_tdata (input_bfd)
++			->local_tls_got_offsets[r_symndx]);
++		tls_type
++		  = elf32_tic6x_tdata (input_bfd)->local_tls_type[r_symndx];
++	      }
++	    if (sgot == NULL || *offp == (bfd_vma) -1)
++	      abort ();
++
++	    off = *offp & ~(bfd_vma) 1;
++	    if ((*offp & 1) == 0)
++	      {
++		bfd_vma o = off;
++
++		if (tls_type & GOT_TLS_IE)
++		  {
++		    if (dyn && (bfd_link_dll (info) || !local))
++		      elf32_tic6x_make_tls_dynreloc
++			(output_bfd, htab, o, R_C6000_TPR_U32_B, indx,
++			 local ? elf32_tic6x_dtpoff (info, relocation) : 0);
++		    else
++		      bfd_put_32 (output_bfd,
++				  elf32_tic6x_tpoff (info, relocation),
++				  sgot->contents + o);
++		    o += 4;
++		  }
++		if (tls_type & GOT_TLS_GD)
++		  {
++		    /* The module ID is known only at run time, except in a
++		       static executable, whose module is the first.  */
++		    if (dyn)
++		      elf32_tic6x_make_tls_dynreloc
++			(output_bfd, htab, o, R_C6000_TLSMOD, indx, 0);
++		    else
++		      bfd_put_32 (output_bfd, 1, sgot->contents + o);
++		    if (local)
++		      bfd_put_32 (output_bfd,
++				  elf32_tic6x_dtpoff (info, relocation),
++				  sgot->contents + o + 4);
++		    else
++		      elf32_tic6x_make_tls_dynreloc
++			(output_bfd, htab, o + 4, R_C6000_TBR_U32, indx, 0);
++		  }
++		*offp |= 1;
++	      }
++
++	    if (r_type != R_C6000_SBR_GOT_U15_W_TPR_B
++		&& r_type != R_C6000_SBR_GOT_L16_W_TPR_B
++		&& r_type != R_C6000_SBR_GOT_H16_W_TPR_B)
++	      {
++		if (tls_type & GOT_TLS_IE)
++		  off += 4;
++		if (r_type == R_C6000_SBR_GOT_U15_W_TBR
++		    || r_type == R_C6000_SBR_GOT_L16_W_TBR
++		    || r_type == R_C6000_SBR_GOT_H16_W_TBR)
++		  off += 4;
++	      }
++
++	    if (htab->dsbt)
++	      relocation = (sgot->output_section->vma + sgot->output_offset
++			    + off - htab->dsbt->output_section->vma
++			    - htab->dsbt->output_offset);
++	    else
++	      relocation = (sgot->output_section->vma + sgot->output_offset
++			    + off - htab->elf.sgotplt->output_section->vma
++			    - htab->elf.sgotplt->output_offset);
++
++	    if (rel->r_addend != 0)
++	      {
++		_bfd_error_handler
++		  /* xgettext:c-format */
++		  (_("%pB, section %pA: relocation %s with non-zero addend"),
++		   input_bfd, input_section, howto->name);
++		bfd_set_error (bfd_error_bad_value);
++		return false;
++	      }
++	  }
++	  break;
++
+ 	case R_C6000_PREL31:
+ 	  if (h != NULL
+ 	      && h->plt.offset != (bfd_vma) -1
+@@ -2714,6 +3419,7 @@ elf32_tic6x_check_relocs (bfd *abfd, struct bfd_link_info *info,
+       unsigned int r_symndx;
+       struct elf_link_hash_entry *h;
+       Elf_Internal_Sym *isym;
++      int tls_type;
+ 
+       r_symndx = ELF32_R_SYM (rel->r_info);
+       r_type = ELF32_R_TYPE (rel->r_info);
+@@ -2803,6 +3509,67 @@ elf32_tic6x_check_relocs (bfd *abfd, struct bfd_link_info *info,
+ 	    }
+ 	  break;
+ 
++	case R_C6000_SBR_GOT_U15_W_TPR_B:
++	case R_C6000_SBR_GOT_L16_W_TPR_B:
++	case R_C6000_SBR_GOT_H16_W_TPR_B:
++	  tls_type = GOT_TLS_IE;
++	  if (bfd_link_dll (info))
++	    info->flags |= DF_STATIC_TLS;
++	  goto tls_got;
++
++	case R_C6000_SBR_GOT_U15_W_TLSMOD:
++	case R_C6000_SBR_GOT_L16_W_TLSMOD:
++	case R_C6000_SBR_GOT_H16_W_TLSMOD:
++	case R_C6000_SBR_GOT_U15_W_TBR:
++	case R_C6000_SBR_GOT_L16_W_TBR:
++	case R_C6000_SBR_GOT_H16_W_TBR:
++	  tls_type = GOT_TLS_GD;
++	tls_got:
++	  if (h != NULL)
++	    elf32_tic6x_hash_entry (h)->tls_type |= tls_type;
++	  else
++	    {
++	      struct elf32_tic6x_obj_tdata *tdata = elf32_tic6x_tdata (abfd);
++
++	      if (tdata->local_tls_type == NULL)
++		{
++		  bfd_size_type n = symtab_hdr->sh_info;
++
++		  tdata->local_tls_type = bfd_zalloc (abfd, n);
++		  tdata->local_tls_got_offsets
++		    = bfd_alloc (abfd, n * sizeof (bfd_vma));
++		  if (tdata->local_tls_type == NULL
++		      || tdata->local_tls_got_offsets == NULL)
++		    return false;
++		}
++	      tdata->local_tls_type[r_symndx] |= tls_type;
++	    }
++
++	  if (htab->elf.sgot == NULL)
++	    {
++	      if (htab->elf.dynobj == NULL)
++		htab->elf.dynobj = abfd;
++	      if (!_bfd_elf_create_got_section (htab->elf.dynobj, info))
++		return false;
++	    }
++	  break;
++
++	case R_C6000_SBR_GOT_U15_W_TPR_H:
++	case R_C6000_SBR_GOT_U15_W_TPR_W:
++	case R_C6000_SBR_GOT_U15_W_TPR_D:
++	case R_C6000_SBR_GOT_L16_W_TPR_H:
++	case R_C6000_SBR_GOT_L16_W_TPR_W:
++	case R_C6000_SBR_GOT_L16_W_TPR_D:
++	case R_C6000_SBR_GOT_H16_W_TPR_H:
++	case R_C6000_SBR_GOT_H16_W_TPR_W:
++	case R_C6000_SBR_GOT_H16_W_TPR_D:
++	  /* Scaled initial-exec offsets would need a GOT entry per scale.  */
++	  _bfd_error_handler
++	    /* xgettext:c-format */
++	    (_("%pB: unsupported relocation type %#x"), abfd, r_type);
++	  bfd_set_error (bfd_error_bad_value);
++	  return false;
++
+ 	case R_C6000_DSBT_INDEX:
+ 	  /* We'd like to check for nonzero dsbt_index here, but it's
+ 	     set up only after check_relocs is called.  Instead, we
+@@ -3102,6 +3869,28 @@ elf32_tic6x_allocate_dynrelocs (struct elf_link_hash_entry *h, void *inf)
+   else
+     h->got.offset = (bfd_vma) -1;
+ 
++  if (elf32_tic6x_hash_entry (h)->tls_type != 0)
++    {
++      struct elf32_tic6x_link_hash_entry *eh = elf32_tic6x_hash_entry (h);
++      int n;
++
++      if (h->dynindx == -1
++	  && !h->forced_local
++	  && htab->elf.dynamic_sections_created)
++	{
++	  if (! bfd_elf_link_record_dynamic_symbol (info, h))
++	    return false;
++	}
++
++      eh->tls_got_offset = htab->elf.sgot->size;
++      if (eh->tls_type & GOT_TLS_IE)
++	htab->elf.sgot->size += 4;
++      if (eh->tls_type & GOT_TLS_GD)
++	htab->elf.sgot->size += 8;
++      n = elf32_tic6x_tls_dynrelocs (info, h, eh->tls_type);
++      htab->elf.srelgot->size += n * sizeof (Elf32_External_Rela);
++    }
++
+   if (h->dyn_relocs == NULL)
+     return true;
+ 
+@@ -3223,6 +4012,30 @@ elf32_tic6x_size_dynamic_sections (bfd *output_bfd, struct bfd_link_info *info)
+ 	    }
+ 	}
+ 
++      if (is_tic6x_elf (ibfd)
++	  && elf32_tic6x_tdata (ibfd)->local_tls_type != NULL)
++	{
++	  struct elf32_tic6x_obj_tdata *tdata = elf32_tic6x_tdata (ibfd);
++	  bfd_size_type i, n = elf_symtab_hdr (ibfd).sh_info;
++
++	  for (i = 0; i < n; i++)
++	    {
++	      int tls_type = tdata->local_tls_type[i];
++
++	      tdata->local_tls_got_offsets[i] = (bfd_vma) -1;
++	      if (tls_type == 0)
++		continue;
++	      tdata->local_tls_got_offsets[i] = htab->elf.sgot->size;
++	      if (tls_type & GOT_TLS_IE)
++		htab->elf.sgot->size += 4;
++	      if (tls_type & GOT_TLS_GD)
++		htab->elf.sgot->size += 8;
++	      htab->elf.srelgot->size
++		+= (elf32_tic6x_tls_dynrelocs (info, NULL, tls_type)
++		    * sizeof (Elf32_External_Rela));
++	    }
++	}
++
+       local_got = elf_local_got_refcounts (ibfd);
+       if (!local_got)
+ 	continue;
+@@ -3460,6 +4273,53 @@ elf32_tic6x_finish_dynamic_sections (bfd *output_bfd ATTRIBUTE_UNUSED,
+ /* Return address for Ith PLT stub in section PLT, for relocation REL
+    or (bfd_vma) -1 if it should not be included.  */
+ 
++/* Add the PT_C6000_EXIDX program header.  */
++
++static bool
++elf32_tic6x_modify_segment_map (bfd *abfd,
++				struct bfd_link_info *info ATTRIBUTE_UNUSED)
++{
++  struct elf_segment_map *m;
++  asection *sec;
++
++  sec = bfd_get_section_by_name (abfd, ".c6xabi.exidx");
++  if (sec != NULL && (sec->flags & SEC_LOAD) != 0)
++    {
++      /* strip keeps the header of its input.  */
++      m = elf_seg_map (abfd);
++      while (m && m->p_type != PT_C6000_EXIDX)
++	m = m->next;
++      if (!m)
++	{
++	  m = (struct elf_segment_map *)
++	      bfd_zalloc (abfd, sizeof (struct elf_segment_map));
++	  if (m == NULL)
++	    return false;
++	  m->p_type = PT_C6000_EXIDX;
++	  m->count = 1;
++	  m->sections[0] = sec;
++
++	  m->next = elf_seg_map (abfd);
++	  elf_seg_map (abfd) = m;
++	}
++    }
++
++  return true;
++}
++
++static int
++elf32_tic6x_additional_program_headers (bfd *abfd,
++					struct bfd_link_info *info ATTRIBUTE_UNUSED)
++{
++  asection *sec;
++
++  sec = bfd_get_section_by_name (abfd, ".c6xabi.exidx");
++  if (sec != NULL && (sec->flags & SEC_LOAD) != 0)
++    return 1;
++  else
++    return 0;
++}
++
+ static bfd_vma
+ elf32_tic6x_plt_sym_val (bfd_vma i, const asection *plt,
+ 			 const arelent *rel ATTRIBUTE_UNUSED)
+@@ -4251,6 +5111,7 @@ elf32_tic6x_write_section (bfd *output_bfd,
+ #define elf_backend_adjust_dynamic_symbol \
+   elf32_tic6x_adjust_dynamic_symbol
+ #define elf_backend_check_relocs	elf32_tic6x_check_relocs
++#define elf_backend_copy_indirect_symbol elf32_tic6x_copy_indirect_symbol
+ #define elf_backend_add_symbol_hook     elf32_tic6x_add_symbol_hook
+ #define elf_backend_symbol_processing   elf32_tic6x_symbol_processing
+ #define elf_backend_link_output_symbol_hook \
+@@ -4276,6 +5137,9 @@ elf32_tic6x_write_section (bfd *output_bfd,
+ #undef elf_backend_omit_section_dynsym
+ #define elf_backend_omit_section_dynsym elf32_tic6x_link_omit_section_dynsym
+ #define elf_backend_plt_sym_val		elf32_tic6x_plt_sym_val
++#define elf_backend_modify_segment_map	elf32_tic6x_modify_segment_map
++#define elf_backend_additional_program_headers \
++	elf32_tic6x_additional_program_headers
+ 
+ #include "elf32-target.h"
+ 
+diff --git a/bfd/libbfd.h b/bfd/libbfd.h
+index 29e8187f95f..cf6ab268ae1 100644
+--- a/bfd/libbfd.h
++++ b/bfd/libbfd.h
+@@ -2221,6 +2221,39 @@ static const char *const bfd_reloc_code_real_names[] = { "@@uninitialized@@",
+   "BFD_RELOC_C6000_EHTYPE",
+   "BFD_RELOC_C6000_PCR_H16",
+   "BFD_RELOC_C6000_PCR_L16",
++  "BFD_RELOC_C6000_TBR_U15_B",
++  "BFD_RELOC_C6000_TBR_U15_H",
++  "BFD_RELOC_C6000_TBR_U15_W",
++  "BFD_RELOC_C6000_TBR_U15_D",
++  "BFD_RELOC_C6000_TPR_S16",
++  "BFD_RELOC_C6000_TPR_U15_B",
++  "BFD_RELOC_C6000_TPR_U15_H",
++  "BFD_RELOC_C6000_TPR_U15_W",
++  "BFD_RELOC_C6000_TPR_U15_D",
++  "BFD_RELOC_C6000_TPR_U32_B",
++  "BFD_RELOC_C6000_TPR_U32_H",
++  "BFD_RELOC_C6000_TPR_U32_W",
++  "BFD_RELOC_C6000_TPR_U32_D",
++  "BFD_RELOC_C6000_SBR_GOT_U15_W_TLSMOD",
++  "BFD_RELOC_C6000_SBR_GOT_U15_W_TBR",
++  "BFD_RELOC_C6000_SBR_GOT_U15_W_TPR_B",
++  "BFD_RELOC_C6000_SBR_GOT_U15_W_TPR_H",
++  "BFD_RELOC_C6000_SBR_GOT_U15_W_TPR_W",
++  "BFD_RELOC_C6000_SBR_GOT_U15_W_TPR_D",
++  "BFD_RELOC_C6000_SBR_GOT_L16_W_TLSMOD",
++  "BFD_RELOC_C6000_SBR_GOT_L16_W_TBR",
++  "BFD_RELOC_C6000_SBR_GOT_L16_W_TPR_B",
++  "BFD_RELOC_C6000_SBR_GOT_L16_W_TPR_H",
++  "BFD_RELOC_C6000_SBR_GOT_L16_W_TPR_W",
++  "BFD_RELOC_C6000_SBR_GOT_L16_W_TPR_D",
++  "BFD_RELOC_C6000_SBR_GOT_H16_W_TLSMOD",
++  "BFD_RELOC_C6000_SBR_GOT_H16_W_TBR",
++  "BFD_RELOC_C6000_SBR_GOT_H16_W_TPR_B",
++  "BFD_RELOC_C6000_SBR_GOT_H16_W_TPR_H",
++  "BFD_RELOC_C6000_SBR_GOT_H16_W_TPR_W",
++  "BFD_RELOC_C6000_SBR_GOT_H16_W_TPR_D",
++  "BFD_RELOC_C6000_TLSMOD",
++  "BFD_RELOC_C6000_TBR_U32",
+   "BFD_RELOC_C6000_ALIGN",
+   "BFD_RELOC_C6000_FPHEAD",
+   "BFD_RELOC_C6000_NOCMP",
+diff --git a/bfd/reloc.c b/bfd/reloc.c
+index 36999fe9a40..7ba0e126c7d 100644
+--- a/bfd/reloc.c
++++ b/bfd/reloc.c
+@@ -4701,6 +4701,72 @@ ENUMX
+   BFD_RELOC_C6000_PCR_H16
+ ENUMX
+   BFD_RELOC_C6000_PCR_L16
++ENUMX
++  BFD_RELOC_C6000_TBR_U15_B
++ENUMX
++  BFD_RELOC_C6000_TBR_U15_H
++ENUMX
++  BFD_RELOC_C6000_TBR_U15_W
++ENUMX
++  BFD_RELOC_C6000_TBR_U15_D
++ENUMX
++  BFD_RELOC_C6000_TPR_S16
++ENUMX
++  BFD_RELOC_C6000_TPR_U15_B
++ENUMX
++  BFD_RELOC_C6000_TPR_U15_H
++ENUMX
++  BFD_RELOC_C6000_TPR_U15_W
++ENUMX
++  BFD_RELOC_C6000_TPR_U15_D
++ENUMX
++  BFD_RELOC_C6000_TPR_U32_B
++ENUMX
++  BFD_RELOC_C6000_TPR_U32_H
++ENUMX
++  BFD_RELOC_C6000_TPR_U32_W
++ENUMX
++  BFD_RELOC_C6000_TPR_U32_D
++ENUMX
++  BFD_RELOC_C6000_SBR_GOT_U15_W_TLSMOD
++ENUMX
++  BFD_RELOC_C6000_SBR_GOT_U15_W_TBR
++ENUMX
++  BFD_RELOC_C6000_SBR_GOT_U15_W_TPR_B
++ENUMX
++  BFD_RELOC_C6000_SBR_GOT_U15_W_TPR_H
++ENUMX
++  BFD_RELOC_C6000_SBR_GOT_U15_W_TPR_W
++ENUMX
++  BFD_RELOC_C6000_SBR_GOT_U15_W_TPR_D
++ENUMX
++  BFD_RELOC_C6000_SBR_GOT_L16_W_TLSMOD
++ENUMX
++  BFD_RELOC_C6000_SBR_GOT_L16_W_TBR
++ENUMX
++  BFD_RELOC_C6000_SBR_GOT_L16_W_TPR_B
++ENUMX
++  BFD_RELOC_C6000_SBR_GOT_L16_W_TPR_H
++ENUMX
++  BFD_RELOC_C6000_SBR_GOT_L16_W_TPR_W
++ENUMX
++  BFD_RELOC_C6000_SBR_GOT_L16_W_TPR_D
++ENUMX
++  BFD_RELOC_C6000_SBR_GOT_H16_W_TLSMOD
++ENUMX
++  BFD_RELOC_C6000_SBR_GOT_H16_W_TBR
++ENUMX
++  BFD_RELOC_C6000_SBR_GOT_H16_W_TPR_B
++ENUMX
++  BFD_RELOC_C6000_SBR_GOT_H16_W_TPR_H
++ENUMX
++  BFD_RELOC_C6000_SBR_GOT_H16_W_TPR_W
++ENUMX
++  BFD_RELOC_C6000_SBR_GOT_H16_W_TPR_D
++ENUMX
++  BFD_RELOC_C6000_TLSMOD
++ENUMX
++  BFD_RELOC_C6000_TBR_U32
+ ENUMX
+   BFD_RELOC_C6000_ALIGN
+ ENUMX
+diff --git a/binutils/readelf.c b/binutils/readelf.c
+index 0f5977bc072..324852f7c53 100644
+--- a/binutils/readelf.c
++++ b/binutils/readelf.c
+@@ -4559,6 +4559,7 @@ get_tic6x_segment_type (unsigned long type)
+   switch (type)
+     {
+     case PT_C6000_PHATTR:  return "C6000_PHATTR";
++    case PT_C6000_EXIDX:   return "EXIDX";
+     default:               return NULL;
+     }
+ }
+diff --git a/gas/config/tc-tic6x.c b/gas/config/tc-tic6x.c
+index 82813fe0e28..87a0db59fd1 100644
+--- a/gas/config/tc-tic6x.c
++++ b/gas/config/tc-tic6x.c
+@@ -50,6 +50,11 @@ const char FLT_CHARS[] = "dDfF";
+ 
+ const char *md_shortopts = "";
+ 
++/* With -mtp-gplyb GPLYB holds the thread pointer: an instruction may
++   write it only right after .tp_write.  */
++static bool tic6x_tp_gplyb;
++static bool tic6x_tp_write_ok;
++
+ enum
+   {
+     OPTION_MARCH = OPTION_MD_BASE,
+@@ -60,7 +65,9 @@ enum
+     OPTION_MPID,
+     OPTION_MPIC,
+     OPTION_MNO_PIC,
+-    OPTION_MGENERATE_REL
++    OPTION_MGENERATE_REL,
++    OPTION_MTP_GPLYB,
++    OPTION_MNO_TP_GPLYB
+   };
+ 
+ struct option md_longopts[] =
+@@ -73,6 +80,8 @@ struct option md_longopts[] =
+     { "mpid", required_argument, NULL, OPTION_MPID },
+     { "mpic", no_argument, NULL, OPTION_MPIC },
+     { "mno-pic", no_argument, NULL, OPTION_MNO_PIC },
++    { "mtp-gplyb", no_argument, NULL, OPTION_MTP_GPLYB },
++    { "mno-tp-gplyb", no_argument, NULL, OPTION_MNO_TP_GPLYB },
+     { "mgenerate-rel", no_argument, NULL, OPTION_MGENERATE_REL },
+     { NULL, no_argument, NULL, 0 }
+   };
+@@ -289,6 +298,14 @@ md_parse_option (int c, const char *arg)
+       tic6x_dsbt = 0;
+       break;
+ 
++    case OPTION_MTP_GPLYB:
++      tic6x_tp_gplyb = true;
++      break;
++
++    case OPTION_MNO_TP_GPLYB:
++      tic6x_tp_gplyb = false;
++      break;
++
+     case OPTION_MPID:
+       tic6x_use_pid (arg);
+       break;
+@@ -330,6 +347,7 @@ md_show_usage (FILE *stream ATTRIBUTE_UNUSED)
+ 		     "                            GOT accesses use far DP addressing\n"));
+   fprintf (stream, _("  -mpic                   code addressing is position-independent\n"));
+   fprintf (stream, _("  -mno-pic                code addressing is position-dependent\n"));
++  fprintf (stream, _("  -mtp-gplyb              GPLYB holds the thread pointer\n"));
+   /* -mgenerate-rel is only for testsuite use and is deliberately
+       undocumented.  */
+ 
+@@ -721,6 +739,15 @@ tic6x_convert_symbolic_attribute (const char *name)
+   return -1;
+ }
+ 
++/* .tp_write: the next instruction may write the thread pointer.  */
++
++static void
++s_tic6x_tp_write (int ignored ATTRIBUTE_UNUSED)
++{
++  tic6x_tp_write_ok = true;
++  demand_empty_rest_of_line ();
++}
++
+ const pseudo_typeS md_pseudo_table[] =
+   {
+     { "arch", s_tic6x_arch, 0 },
+@@ -734,6 +761,7 @@ const pseudo_typeS md_pseudo_table[] =
+     { "personalityindex", s_tic6x_personalityindex, 0 },
+     { "personality", s_tic6x_personality, 0 },
+     { "cantunwind", s_tic6x_cantunwind, 0 },
++    { "tp_write", s_tic6x_tp_write, 0 },
+     { 0, 0, 0 }
+   };
+ 
+@@ -1731,7 +1759,43 @@ static const tic6x_operator_table tic6x_operators[] = {
+ #define O_dpr_word O_md6
+   { "dpr_word", O_dpr_word },
+ #define O_pcr_offset O_md7
+-  { "pcr_offset", O_pcr_offset }
++  { "pcr_offset", O_pcr_offset },
++#define O_tpr_byte O_md8
++  { "tpr_byte", O_tpr_byte },
++#define O_tpr_hword O_md9
++  { "tpr_hword", O_tpr_hword },
++#define O_tpr_word O_md10
++  { "tpr_word", O_tpr_word },
++#define O_tpr_dword O_md11
++  { "tpr_dword", O_tpr_dword },
++#define O_tpr_s16 O_md12
++  { "tpr_s16", O_tpr_s16 },
++#define O_tbr_byte O_md13
++  { "tbr_byte", O_tbr_byte },
++#define O_tbr_hword O_md14
++  { "tbr_hword", O_tbr_hword },
++#define O_tbr_word O_md15
++  { "tbr_word", O_tbr_word },
++#define O_tbr_dword O_md16
++  { "tbr_dword", O_tbr_dword },
++#define O_got_tlsmod O_md17
++  { "got_tlsmod", O_got_tlsmod },
++#define O_got_tbr O_md18
++  { "got_tbr", O_got_tbr },
++#define O_got_tpr_byte O_md19
++  { "got_tpr_byte", O_got_tpr_byte },
++#define O_got_tpr_hword O_md20
++  { "got_tpr_hword", O_got_tpr_hword },
++#define O_got_tpr_word O_md21
++  { "got_tpr_word", O_got_tpr_word },
++#define O_got_tpr_dword O_md22
++  { "got_tpr_dword", O_got_tpr_dword },
++  { "dpr_got_tlsmod", O_got_tlsmod },
++  { "dpr_got_tbr", O_got_tbr },
++  { "dpr_got_tpr_byte", O_got_tpr_byte },
++  { "dpr_got_tpr_hword", O_got_tpr_hword },
++  { "dpr_got_tpr_word", O_got_tpr_word },
++  { "dpr_got_tpr_dword", O_got_tpr_dword }
+ };
+ 
+ /* Parse a name in some machine-specific way.  Used on C6X to handle
+@@ -1980,6 +2044,213 @@ tic6x_fix_new_exp (fragS *frag, int where, int size, expressionS *exp,
+ 	}
+       break;
+ 
++    case O_tpr_byte:
++      if (r_type != BFD_RELOC_C6000_ABS_S16)
++	{
++	  as_bad (_("$TPR_BYTE not supported in this context"));
++	  return;
++	}
++      new_reloc = BFD_RELOC_C6000_TPR_U15_B;
++      break;
++
++    case O_tpr_hword:
++      if (r_type != BFD_RELOC_C6000_ABS_S16)
++	{
++	  as_bad (_("$TPR_HWORD not supported in this context"));
++	  return;
++	}
++      new_reloc = BFD_RELOC_C6000_TPR_U15_H;
++      break;
++
++    case O_tpr_word:
++      if (r_type != BFD_RELOC_C6000_ABS_S16)
++	{
++	  as_bad (_("$TPR_WORD not supported in this context"));
++	  return;
++	}
++      new_reloc = BFD_RELOC_C6000_TPR_U15_W;
++      break;
++
++    case O_tpr_dword:
++      if (r_type != BFD_RELOC_C6000_ABS_S16)
++	{
++	  as_bad (_("$TPR_DWORD not supported in this context"));
++	  return;
++	}
++      new_reloc = BFD_RELOC_C6000_TPR_U15_D;
++      break;
++
++    case O_tpr_s16:
++      if (r_type != BFD_RELOC_C6000_ABS_S16)
++	{
++	  as_bad (_("$TPR_S16 not supported in this context"));
++	  return;
++	}
++      new_reloc = BFD_RELOC_C6000_TPR_S16;
++      break;
++
++    case O_tbr_byte:
++      if (r_type != BFD_RELOC_C6000_ABS_S16)
++	{
++	  as_bad (_("$TBR_BYTE not supported in this context"));
++	  return;
++	}
++      new_reloc = BFD_RELOC_C6000_TBR_U15_B;
++      break;
++
++    case O_tbr_hword:
++      if (r_type != BFD_RELOC_C6000_ABS_S16)
++	{
++	  as_bad (_("$TBR_HWORD not supported in this context"));
++	  return;
++	}
++      new_reloc = BFD_RELOC_C6000_TBR_U15_H;
++      break;
++
++    case O_tbr_word:
++      if (r_type != BFD_RELOC_C6000_ABS_S16)
++	{
++	  as_bad (_("$TBR_WORD not supported in this context"));
++	  return;
++	}
++      new_reloc = BFD_RELOC_C6000_TBR_U15_W;
++      break;
++
++    case O_tbr_dword:
++      if (r_type != BFD_RELOC_C6000_ABS_S16)
++	{
++	  as_bad (_("$TBR_DWORD not supported in this context"));
++	  return;
++	}
++      new_reloc = BFD_RELOC_C6000_TBR_U15_D;
++      break;
++
++    case O_got_tlsmod:
++      switch (r_type)
++	{
++	case BFD_RELOC_C6000_SBR_U15_W:
++	  new_reloc = BFD_RELOC_C6000_SBR_GOT_U15_W_TLSMOD;
++	  break;
++
++	case BFD_RELOC_C6000_ABS_L16:
++	  new_reloc = BFD_RELOC_C6000_SBR_GOT_L16_W_TLSMOD;
++	  break;
++
++	case BFD_RELOC_C6000_ABS_H16:
++	  new_reloc = BFD_RELOC_C6000_SBR_GOT_H16_W_TLSMOD;
++	  break;
++
++	default:
++	  as_bad (_("$GOT_TLSMOD not supported in this context"));
++	  return;
++	}
++      break;
++
++    case O_got_tbr:
++      switch (r_type)
++	{
++	case BFD_RELOC_C6000_SBR_U15_W:
++	  new_reloc = BFD_RELOC_C6000_SBR_GOT_U15_W_TBR;
++	  break;
++
++	case BFD_RELOC_C6000_ABS_L16:
++	  new_reloc = BFD_RELOC_C6000_SBR_GOT_L16_W_TBR;
++	  break;
++
++	case BFD_RELOC_C6000_ABS_H16:
++	  new_reloc = BFD_RELOC_C6000_SBR_GOT_H16_W_TBR;
++	  break;
++
++	default:
++	  as_bad (_("$GOT_TBR not supported in this context"));
++	  return;
++	}
++      break;
++
++    case O_got_tpr_byte:
++      switch (r_type)
++	{
++	case BFD_RELOC_C6000_SBR_U15_W:
++	  new_reloc = BFD_RELOC_C6000_SBR_GOT_U15_W_TPR_B;
++	  break;
++
++	case BFD_RELOC_C6000_ABS_L16:
++	  new_reloc = BFD_RELOC_C6000_SBR_GOT_L16_W_TPR_B;
++	  break;
++
++	case BFD_RELOC_C6000_ABS_H16:
++	  new_reloc = BFD_RELOC_C6000_SBR_GOT_H16_W_TPR_B;
++	  break;
++
++	default:
++	  as_bad (_("$GOT_TPR_BYTE not supported in this context"));
++	  return;
++	}
++      break;
++
++    case O_got_tpr_hword:
++      switch (r_type)
++	{
++	case BFD_RELOC_C6000_SBR_U15_W:
++	  new_reloc = BFD_RELOC_C6000_SBR_GOT_U15_W_TPR_H;
++	  break;
++
++	case BFD_RELOC_C6000_ABS_L16:
++	  new_reloc = BFD_RELOC_C6000_SBR_GOT_L16_W_TPR_H;
++	  break;
++
++	case BFD_RELOC_C6000_ABS_H16:
++	  new_reloc = BFD_RELOC_C6000_SBR_GOT_H16_W_TPR_H;
++	  break;
++
++	default:
++	  as_bad (_("$GOT_TPR_HWORD not supported in this context"));
++	  return;
++	}
++      break;
++
++    case O_got_tpr_word:
++      switch (r_type)
++	{
++	case BFD_RELOC_C6000_SBR_U15_W:
++	  new_reloc = BFD_RELOC_C6000_SBR_GOT_U15_W_TPR_W;
++	  break;
++
++	case BFD_RELOC_C6000_ABS_L16:
++	  new_reloc = BFD_RELOC_C6000_SBR_GOT_L16_W_TPR_W;
++	  break;
++
++	case BFD_RELOC_C6000_ABS_H16:
++	  new_reloc = BFD_RELOC_C6000_SBR_GOT_H16_W_TPR_W;
++	  break;
++
++	default:
++	  as_bad (_("$GOT_TPR_WORD not supported in this context"));
++	  return;
++	}
++      break;
++
++    case O_got_tpr_dword:
++      switch (r_type)
++	{
++	case BFD_RELOC_C6000_SBR_U15_W:
++	  new_reloc = BFD_RELOC_C6000_SBR_GOT_U15_W_TPR_D;
++	  break;
++
++	case BFD_RELOC_C6000_ABS_L16:
++	  new_reloc = BFD_RELOC_C6000_SBR_GOT_L16_W_TPR_D;
++	  break;
++
++	case BFD_RELOC_C6000_ABS_H16:
++	  new_reloc = BFD_RELOC_C6000_SBR_GOT_H16_W_TPR_D;
++	  break;
++
++	default:
++	  as_bad (_("$GOT_TPR_DWORD not supported in this context"));
++	  return;
++	}
++      break;
++
+     case O_symbol:
+       break;
+ 
+@@ -2057,6 +2328,36 @@ tic6x_fix_adjustable (fixS *fixP)
+     case BFD_RELOC_C6000_PREL31:
+       return 0;
+ 
++      /* Keep the symbol, so that it is marked thread-local.  */
++    case BFD_RELOC_C6000_TPR_U15_B:
++    case BFD_RELOC_C6000_TPR_U15_H:
++    case BFD_RELOC_C6000_TPR_U15_W:
++    case BFD_RELOC_C6000_TPR_U15_D:
++    case BFD_RELOC_C6000_TPR_S16:
++    case BFD_RELOC_C6000_TBR_U15_B:
++    case BFD_RELOC_C6000_TBR_U15_H:
++    case BFD_RELOC_C6000_TBR_U15_W:
++    case BFD_RELOC_C6000_TBR_U15_D:
++    case BFD_RELOC_C6000_SBR_GOT_U15_W_TLSMOD:
++    case BFD_RELOC_C6000_SBR_GOT_L16_W_TLSMOD:
++    case BFD_RELOC_C6000_SBR_GOT_H16_W_TLSMOD:
++    case BFD_RELOC_C6000_SBR_GOT_U15_W_TBR:
++    case BFD_RELOC_C6000_SBR_GOT_L16_W_TBR:
++    case BFD_RELOC_C6000_SBR_GOT_H16_W_TBR:
++    case BFD_RELOC_C6000_SBR_GOT_U15_W_TPR_B:
++    case BFD_RELOC_C6000_SBR_GOT_L16_W_TPR_B:
++    case BFD_RELOC_C6000_SBR_GOT_H16_W_TPR_B:
++    case BFD_RELOC_C6000_SBR_GOT_U15_W_TPR_H:
++    case BFD_RELOC_C6000_SBR_GOT_L16_W_TPR_H:
++    case BFD_RELOC_C6000_SBR_GOT_H16_W_TPR_H:
++    case BFD_RELOC_C6000_SBR_GOT_U15_W_TPR_W:
++    case BFD_RELOC_C6000_SBR_GOT_L16_W_TPR_W:
++    case BFD_RELOC_C6000_SBR_GOT_H16_W_TPR_W:
++    case BFD_RELOC_C6000_SBR_GOT_U15_W_TPR_D:
++    case BFD_RELOC_C6000_SBR_GOT_L16_W_TPR_D:
++    case BFD_RELOC_C6000_SBR_GOT_H16_W_TPR_D:
++      return 0;
++
+     case BFD_RELOC_C6000_PCR_H16:
+     case BFD_RELOC_C6000_PCR_L16:
+       return 0;
+@@ -3631,6 +3932,20 @@ md_assemble (char *str)
+   if (!encoded_ok)
+     return;
+ 
++  if (tic6x_tp_gplyb)
++    {
++      unsigned int i;
++
++      for (i = 0; i < num_operands_read; i++)
++	if (operands[i].form == TIC6X_OP_CTRL
++	    && operands[i].value.ctrl == tic6x_ctrl_gplyb
++	    && opct->operand_info[i].rw != tic6x_rw_read
++	    && !tic6x_tp_write_ok)
++	  as_bad (_("GPLYB holds the thread pointer; "
++		    "write it only after .tp_write"));
++    }
++  tic6x_tp_write_ok = false;
++
+   if (this_line_parallel)
+     {
+       insn_frag = seginfo->tc_segment_info_data.execute_packet_frag;
+@@ -3794,6 +4109,38 @@ md_apply_fix (fixS *fixP, valueT *valP, segT seg ATTRIBUTE_UNUSED)
+       fixP->fx_done = 0;
+       break;
+ 
++    case BFD_RELOC_C6000_TPR_U15_B:
++    case BFD_RELOC_C6000_TPR_U15_H:
++    case BFD_RELOC_C6000_TPR_U15_W:
++    case BFD_RELOC_C6000_TPR_U15_D:
++    case BFD_RELOC_C6000_TPR_S16:
++    case BFD_RELOC_C6000_TBR_U15_B:
++    case BFD_RELOC_C6000_TBR_U15_H:
++    case BFD_RELOC_C6000_TBR_U15_W:
++    case BFD_RELOC_C6000_TBR_U15_D:
++    case BFD_RELOC_C6000_SBR_GOT_U15_W_TLSMOD:
++    case BFD_RELOC_C6000_SBR_GOT_L16_W_TLSMOD:
++    case BFD_RELOC_C6000_SBR_GOT_H16_W_TLSMOD:
++    case BFD_RELOC_C6000_SBR_GOT_U15_W_TBR:
++    case BFD_RELOC_C6000_SBR_GOT_L16_W_TBR:
++    case BFD_RELOC_C6000_SBR_GOT_H16_W_TBR:
++    case BFD_RELOC_C6000_SBR_GOT_U15_W_TPR_B:
++    case BFD_RELOC_C6000_SBR_GOT_L16_W_TPR_B:
++    case BFD_RELOC_C6000_SBR_GOT_H16_W_TPR_B:
++    case BFD_RELOC_C6000_SBR_GOT_U15_W_TPR_H:
++    case BFD_RELOC_C6000_SBR_GOT_L16_W_TPR_H:
++    case BFD_RELOC_C6000_SBR_GOT_H16_W_TPR_H:
++    case BFD_RELOC_C6000_SBR_GOT_U15_W_TPR_W:
++    case BFD_RELOC_C6000_SBR_GOT_L16_W_TPR_W:
++    case BFD_RELOC_C6000_SBR_GOT_H16_W_TPR_W:
++    case BFD_RELOC_C6000_SBR_GOT_U15_W_TPR_D:
++    case BFD_RELOC_C6000_SBR_GOT_L16_W_TPR_D:
++    case BFD_RELOC_C6000_SBR_GOT_H16_W_TPR_D:
++      fixP->fx_done = 0;
++      if (fixP->fx_addsy != NULL)
++	S_SET_THREAD_LOCAL (fixP->fx_addsy);
++      break;
++
+     case BFD_RELOC_32:
+       if (fixP->fx_done || !seg->use_rela_p)
+ 	md_number_to_chars (buf, value, 4);
+diff --git a/include/elf/tic6x.h b/include/elf/tic6x.h
+index e87ce82e88f..b3c5d8e4d73 100644
+--- a/include/elf/tic6x.h
++++ b/include/elf/tic6x.h
+@@ -56,6 +56,39 @@ START_RELOC_NUMBERS (elf_tic6x_reloc_type)
+   RELOC_NUMBER (R_C6000_EHTYPE, 28)
+   RELOC_NUMBER (R_C6000_PCR_H16, 29)
+   RELOC_NUMBER (R_C6000_PCR_L16, 30)
++  RELOC_NUMBER (R_C6000_TBR_U15_B, 33)
++  RELOC_NUMBER (R_C6000_TBR_U15_H, 34)
++  RELOC_NUMBER (R_C6000_TBR_U15_W, 35)
++  RELOC_NUMBER (R_C6000_TBR_U15_D, 36)
++  RELOC_NUMBER (R_C6000_TPR_S16, 37)
++  RELOC_NUMBER (R_C6000_TPR_U15_B, 38)
++  RELOC_NUMBER (R_C6000_TPR_U15_H, 39)
++  RELOC_NUMBER (R_C6000_TPR_U15_W, 40)
++  RELOC_NUMBER (R_C6000_TPR_U15_D, 41)
++  RELOC_NUMBER (R_C6000_TPR_U32_B, 42)
++  RELOC_NUMBER (R_C6000_TPR_U32_H, 43)
++  RELOC_NUMBER (R_C6000_TPR_U32_W, 44)
++  RELOC_NUMBER (R_C6000_TPR_U32_D, 45)
++  RELOC_NUMBER (R_C6000_SBR_GOT_U15_W_TLSMOD, 46)
++  RELOC_NUMBER (R_C6000_SBR_GOT_U15_W_TBR, 47)
++  RELOC_NUMBER (R_C6000_SBR_GOT_U15_W_TPR_B, 48)
++  RELOC_NUMBER (R_C6000_SBR_GOT_U15_W_TPR_H, 49)
++  RELOC_NUMBER (R_C6000_SBR_GOT_U15_W_TPR_W, 50)
++  RELOC_NUMBER (R_C6000_SBR_GOT_U15_W_TPR_D, 51)
++  RELOC_NUMBER (R_C6000_SBR_GOT_L16_W_TLSMOD, 52)
++  RELOC_NUMBER (R_C6000_SBR_GOT_L16_W_TBR, 53)
++  RELOC_NUMBER (R_C6000_SBR_GOT_L16_W_TPR_B, 54)
++  RELOC_NUMBER (R_C6000_SBR_GOT_L16_W_TPR_H, 55)
++  RELOC_NUMBER (R_C6000_SBR_GOT_L16_W_TPR_W, 56)
++  RELOC_NUMBER (R_C6000_SBR_GOT_L16_W_TPR_D, 57)
++  RELOC_NUMBER (R_C6000_SBR_GOT_H16_W_TLSMOD, 58)
++  RELOC_NUMBER (R_C6000_SBR_GOT_H16_W_TBR, 59)
++  RELOC_NUMBER (R_C6000_SBR_GOT_H16_W_TPR_B, 60)
++  RELOC_NUMBER (R_C6000_SBR_GOT_H16_W_TPR_H, 61)
++  RELOC_NUMBER (R_C6000_SBR_GOT_H16_W_TPR_W, 62)
++  RELOC_NUMBER (R_C6000_SBR_GOT_H16_W_TPR_D, 63)
++  RELOC_NUMBER (R_C6000_TLSMOD, 64)
++  RELOC_NUMBER (R_C6000_TBR_U32, 65)
+   RELOC_NUMBER (R_C6000_ALIGN, 253)
+   RELOC_NUMBER (R_C6000_FPHEAD, 254)
+   RELOC_NUMBER (R_C6000_NOCMP, 255)
+@@ -104,6 +137,10 @@ END_RELOC_NUMBERS (R_TIC6X_max)
+ /* Extended Segment Attributes.  */
+ #define PT_C6000_PHATTR		0x70000000
+ 
++/* The exception index table, as PT_ARM_EXIDX on ARM; not in the TI ABI.
++   Lets a runtime unwinder find the table of a loaded module.  */
++#define PT_C6000_EXIDX		0x70000001
++
+ /* Processor-specific dynamic tags.  */
+ 
+ /* Undocumented.  */

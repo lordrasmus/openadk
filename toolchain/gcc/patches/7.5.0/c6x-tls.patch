@@ -1,0 +1,396 @@
+diff --git a/gcc/config/c6x/c6x.c b/gcc/config/c6x/c6x.c
+index 4529fd44aae5..2732d292a337 100644
+--- a/gcc/config/c6x/c6x.c
++++ b/gcc/config/c6x/c6x.c
+@@ -55,6 +55,7 @@
+ #include "regrename.h"
+ #include "dumpfile.h"
+ #include "builtins.h"
++#include "rtl-iter.h"
+ 
+ /* This file should be included last.  */
+ #include "target-def.h"
+@@ -863,6 +864,10 @@ c6x_in_small_data_p (const_tree exp)
+   if (TREE_CODE (exp) == FUNCTION_DECL)
+     return false;
+ 
++  /* Thread-local variables are addressed from the thread pointer.  */
++  if (TREE_CODE (exp) == VAR_DECL && DECL_THREAD_LOCAL_P (exp))
++    return false;
++
+   if (TREE_CODE (exp) == VAR_DECL && DECL_WEAK (exp))
+     return false;
+ 
+@@ -1350,6 +1355,162 @@ legitimize_pic_address (rtx orig, rtx reg, rtx picreg)
+   return new_rtx;
+ }
+ 
++/* Return true if X is a thread-local symbol.  */
++
++static bool
++c6x_tls_symbol_p (const_rtx x)
++{
++  return GET_CODE (x) == SYMBOL_REF && SYMBOL_REF_TLS_MODEL (x) != 0;
++}
++
++/* Return true if X refers to a thread-local symbol.  */
++
++static bool
++c6x_tls_referenced_p (rtx x)
++{
++  subrtx_iterator::array_type array;
++  FOR_EACH_SUBRTX (iter, array, x, ALL)
++    if (c6x_tls_symbol_p (*iter))
++      return true;
++  return false;
++}
++
++/* Implement TARGET_CANNOT_FORCE_CONST_MEM.  */
++
++static bool
++c6x_cannot_force_const_mem (machine_mode mode ATTRIBUTE_UNUSED, rtx x)
++{
++  return c6x_tls_referenced_p (x);
++}
++
++/* Load the TLS GOT entry of SYM selected by UNSPEC (UNSPEC_TLS_GOT_*)
++   into a new register.  */
++
++static rtx
++c6x_load_tls_got (rtx sym, int unspec)
++{
++  rtx reg = gen_reg_rtx (Pmode);
++  rtx picreg = pic_offset_table_rtx;
++
++  crtl->uses_pic_offset_table = 1;
++  if (flag_pic == 2)
++    {
++      rtx tmp = gen_reg_rtx (Pmode);
++
++      switch (unspec)
++	{
++	case UNSPEC_TLS_GOT_TPR:
++	  emit_insn (gen_movsi_got_tpr_byte_high (tmp, sym));
++	  emit_insn (gen_movsi_got_tpr_byte_lo_sum (tmp, tmp, sym));
++	  break;
++	case UNSPEC_TLS_GOT_MOD:
++	  emit_insn (gen_movsi_got_tlsmod_high (tmp, sym));
++	  emit_insn (gen_movsi_got_tlsmod_lo_sum (tmp, tmp, sym));
++	  break;
++	default:
++	  emit_insn (gen_movsi_got_tbr_high (tmp, sym));
++	  emit_insn (gen_movsi_got_tbr_lo_sum (tmp, tmp, sym));
++	  break;
++	}
++      emit_insn (gen_load_got_gotoff (reg, picreg, tmp));
++    }
++  else
++    switch (unspec)
++      {
++      case UNSPEC_TLS_GOT_TPR:
++	emit_insn (gen_load_tls_got_tpr_byte (reg, picreg, sym));
++	break;
++      case UNSPEC_TLS_GOT_MOD:
++	emit_insn (gen_load_tls_got_tlsmod (reg, picreg, sym));
++	break;
++      default:
++	emit_insn (gen_load_tls_got_tbr (reg, picreg, sym));
++	break;
++      }
++  return reg;
++}
++
++/* Return a register holding the thread pointer.  */
++
++static rtx
++c6x_load_tp (void)
++{
++  rtx reg = gen_reg_rtx (Pmode);
++
++  if (flag_pic)
++    crtl->uses_pic_offset_table = 1;
++  emit_insn (gen_load_tp ());
++  emit_move_insn (reg, gen_rtx_REG (Pmode, REG_A4));
++  return reg;
++}
++
++static GTY(()) rtx c6x_tls_get_addr_libfunc;
++
++/* Return the address of the thread-local symbol X, possibly with an
++   offset, in a register.  */
++
++static rtx
++c6x_legitimize_tls_address (rtx x)
++{
++  rtx sym = x, addend = NULL_RTX, dest;
++  enum tls_model model;
++
++  if (GET_CODE (x) == CONST)
++    {
++      sym = XEXP (XEXP (x, 0), 0);
++      addend = XEXP (XEXP (x, 0), 1);
++    }
++
++  /* Without -fpic there is no GOT; that is a static executable.  */
++  model = flag_pic ? SYMBOL_REF_TLS_MODEL (sym) : TLS_MODEL_LOCAL_EXEC;
++  switch (model)
++    {
++    case TLS_MODEL_GLOBAL_DYNAMIC:
++    case TLS_MODEL_LOCAL_DYNAMIC:
++      {
++	/* __tls_get_addr takes the GOT pair as one 64-bit argument.  */
++	rtx desc = gen_reg_rtx (DImode);
++
++	emit_move_insn (simplify_gen_subreg (SImode, desc, DImode, 0),
++			c6x_load_tls_got (sym, UNSPEC_TLS_GOT_MOD));
++	emit_move_insn (simplify_gen_subreg (SImode, desc, DImode, 4),
++			c6x_load_tls_got (sym, UNSPEC_TLS_GOT_TBR));
++	if (!c6x_tls_get_addr_libfunc)
++	  c6x_tls_get_addr_libfunc = init_one_libfunc ("__tls_get_addr");
++	dest = emit_library_call_value (c6x_tls_get_addr_libfunc, NULL_RTX,
++					LCT_CONST, Pmode, 1, desc, DImode);
++	dest = force_reg (Pmode, dest);
++      }
++      break;
++
++    case TLS_MODEL_INITIAL_EXEC:
++      {
++	rtx off = c6x_load_tls_got (sym, UNSPEC_TLS_GOT_TPR);
++
++	dest = gen_reg_rtx (Pmode);
++	emit_insn (gen_addsi3 (dest, c6x_load_tp (), off));
++      }
++      break;
++
++    case TLS_MODEL_LOCAL_EXEC:
++      {
++	rtx off = gen_reg_rtx (Pmode);
++
++	emit_insn (gen_tls_tpr (off, sym));
++	dest = gen_reg_rtx (Pmode);
++	emit_insn (gen_addsi3 (dest, c6x_load_tp (), off));
++      }
++      break;
++
++    default:
++      gcc_unreachable ();
++    }
++
++  if (addend)
++    dest = force_reg (Pmode, gen_rtx_PLUS (Pmode, dest, addend));
++  return dest;
++}
++
+ /* Expand a move operation in mode MODE.  The operands are in OPERANDS.
+    Returns true if no further code must be generated, false if the caller
+    should generate an insn to move OPERANDS[1] to OPERANDS[0].  */
+@@ -1360,6 +1521,19 @@ expand_move (rtx *operands, machine_mode mode)
+   rtx dest = operands[0];
+   rtx op = operands[1];
+ 
++  if (mode == SImode && c6x_tls_referenced_p (op))
++    {
++      gcc_assert (can_create_pseudo_p ());
++      op = c6x_legitimize_tls_address (op);
++      if (GET_CODE (dest) == MEM)
++	{
++	  emit_move_insn (dest, op);
++	  return true;
++	}
++      operands[1] = op;
++      return false;
++    }
++
+   if ((reload_in_progress | reload_completed) == 0
+       && GET_CODE (dest) == MEM && GET_CODE (op) != REG)
+     operands[1] = force_reg (mode, op);
+@@ -2461,10 +2635,9 @@ c6x_legitimate_address_p (machine_mode mode, rtx x, bool strict)
+ }
+ 
+ static bool
+-c6x_legitimate_constant_p (machine_mode mode ATTRIBUTE_UNUSED,
+-			   rtx x ATTRIBUTE_UNUSED)
++c6x_legitimate_constant_p (machine_mode mode ATTRIBUTE_UNUSED, rtx x)
+ {
+-  return true;
++  return !c6x_tls_referenced_p (x);
+ }
+ 
+ /* Implements TARGET_PREFERRED_RENAME_CLASS.  */
+@@ -6743,6 +6916,13 @@ c6x_debug_unwind_info (void)
+ 
+ #undef TARGET_LEGITIMATE_CONSTANT_P
+ #define TARGET_LEGITIMATE_CONSTANT_P c6x_legitimate_constant_p
++#undef TARGET_CANNOT_FORCE_CONST_MEM
++#define TARGET_CANNOT_FORCE_CONST_MEM c6x_cannot_force_const_mem
++
++#ifdef HAVE_AS_TLS
++#undef TARGET_HAVE_TLS
++#define TARGET_HAVE_TLS HAVE_AS_TLS
++#endif
+ #undef TARGET_LEGITIMATE_ADDRESS_P
+ #define TARGET_LEGITIMATE_ADDRESS_P c6x_legitimate_address_p
+ 
+diff --git a/gcc/config/c6x/c6x.md b/gcc/config/c6x/c6x.md
+index 1c6584b81bc3..3bb86fd49ef4 100644
+--- a/gcc/config/c6x/c6x.md
++++ b/gcc/config/c6x/c6x.md
+@@ -117,6 +117,11 @@
+    UNSPEC_EXTU
+    UNSPEC_SUBC
+    UNSPEC_AVG
++   UNSPEC_TLS_TP
++   UNSPEC_TLS_TPR
++   UNSPEC_TLS_GOT_TPR
++   UNSPEC_TLS_GOT_MOD
++   UNSPEC_TLS_GOT_TBR
+ ])
+ 
+ (define_c_enum "unspecv" [
+@@ -422,6 +427,72 @@
+   "%|%.\\tmvkl\\t%$\\t$dpr_got%1, %0"
+   [(set_attr "units" "s")])
+ 
++;; Thread-local storage, as in the C6000 EABI: the thread pointer comes
++;; from __c6xabi_get_tp, which changes only A4; a call through the PLT
++;; also changes B0, B2, B30 and B31.
++
++(define_insn "load_tp"
++  [(set (reg:SI REG_A4) (unspec:SI [(const_int 0)] UNSPEC_TLS_TP))
++   (use (reg:SI REG_B14))
++   (clobber (reg:SI REG_B0))
++   (clobber (reg:SI REG_B1))
++   (clobber (reg:SI REG_B2))
++   (clobber (reg:SI REG_B3))
++   (clobber (reg:SI REG_B30))
++   (clobber (reg:SI REG_B31))]
++  "TARGET_INSNS_64PLUS"
++  "%|%.\\tcallp\\t%$\\t(__c6xabi_get_tp), B3"
++  [(set_attr "type" "callp")
++   (set_attr "predicable" "no")
++   (set_attr "dest_regfile" "b")
++   (set_attr "units" "s")
++   (set_attr "cross" "n")])
++
++;; The offset of a variable of the executable from the thread pointer.
++(define_insn "tls_tpr"
++  [(set (match_operand:SI 0 "register_operand" "=ab")
++	(unspec:SI [(match_operand:SI 1 "symbolic_operand" "")]
++		   UNSPEC_TLS_TPR))]
++  ""
++  "%|%.\\tmvk\\t%$\\t$tpr_byte%1, %0"
++  [(set_attr "units" "s")])
++
++(define_int_iterator TLS_GOT [UNSPEC_TLS_GOT_TPR UNSPEC_TLS_GOT_MOD
++			      UNSPEC_TLS_GOT_TBR])
++(define_int_attr tls_got [(UNSPEC_TLS_GOT_TPR "got_tpr_byte")
++			  (UNSPEC_TLS_GOT_MOD "got_tlsmod")
++			  (UNSPEC_TLS_GOT_TBR "got_tbr")])
++
++(define_insn "load_tls_<tls_got>"
++  [(set (match_operand:SI 0 "register_operand" "=a,b")
++	(unspec:SI [(match_operand:SI 1 "pic_register_operand" "Z,Z")
++		    (match_operand:SI 2 "symbolic_operand" "")]
++		   TLS_GOT))]
++  "flag_pic != 2"
++  "%|%.\\tldw\\t%$\\t*+%1($<tls_got>%2), %0"
++  [(set_attr "type" "load")
++   (set_attr "units" "d_addr")
++   (set_attr "op_pattern" "unknown")
++   (set_attr "dest_regfile" "a,b")
++   (set_attr "addr_regfile" "b")])
++
++(define_insn "movsi_<tls_got>_high"
++  [(set (match_operand:SI 0 "register_operand" "=ab")
++	(high:SI (unspec:SI [(match_operand:SI 1 "symbolic_operand" "")]
++			    TLS_GOT)))]
++  "flag_pic == 2"
++  "%|%.\\tmvkl\\t%$\\t$dpr_<tls_got>%1, %0"
++  [(set_attr "units" "s")])
++
++(define_insn "movsi_<tls_got>_lo_sum"
++  [(set (match_operand:SI 0 "register_operand" "=ab")
++	(lo_sum:SI (match_operand:SI 1 "register_operand" "0")
++		   (unspec:SI [(match_operand:SI 2 "symbolic_operand" "")]
++			      TLS_GOT)))]
++  "flag_pic == 2"
++  "%|%.\\tmvkh\\t%$\\t$dpr_<tls_got>%2, %0"
++  [(set_attr "units" "s")])
++
+ ;; Normally we'd represent this as a normal load insn, but we can't currently
+ ;; represent the addressing mode.
+ (define_insn "load_got_gotoff"
+diff --git a/gcc/config/c6x/elf-common.h b/gcc/config/c6x/elf-common.h
+index 79d74a78941e..c973cf2f2301 100644
+--- a/gcc/config/c6x/elf-common.h
++++ b/gcc/config/c6x/elf-common.h
+@@ -22,12 +22,20 @@
+ /* Controlling the Compilation Driver.  */
+ #define ENDIAN_LINK_SPEC "%{mbig-endian:-EB} %{mlittle-endian:-EL} "
+ 
++/* With TLS, GPLYB holds the thread pointer: let gas reject other
++   writes to it.  */
++#ifdef HAVE_AS_TLS
++#define C6X_TLS_ASM_SPEC " -mtp-gplyb"
++#else
++#define C6X_TLS_ASM_SPEC ""
++#endif
++
+ #undef ASM_SPEC
+ #define ASM_SPEC "%{march=*:-march=%*} %{mbig-endian:-mbig-endian} \
+  %{mdsbt:-mdsbt %{" NO_FPIC2_SPEC ":-mpid=near} \
+    %{" FPIC2_SPEC ":-mpid=far -mpic} %{" FPIC1_SPEC ":-mpic}} \
+  %{!mdsbt:%{" FPIC1_SPEC ":-mpic -mpid=near} \
+-   %{" FPIC2_SPEC ":-mpic -mpid=far}}"
++   %{" FPIC2_SPEC ":-mpic -mpid=far}}" C6X_TLS_ASM_SPEC
+ 
+ #undef DATA_SECTION_ASM_OP
+ #define DATA_SECTION_ASM_OP "\t.section\t\".fardata\",\"aw\""
+diff --git a/gcc/configure b/gcc/configure
+index 5dab9142e1ab..53aab82c34d3 100755
+--- a/gcc/configure
++++ b/gcc/configure
+@@ -24285,6 +24285,19 @@ foo:	.long	25
+ 	tls_first_minor=22
+ 	tls_as_opt="--fatal-warnings"
+ 	;;
++  tic6x-*-*)
++    conftest_s='
++	.section ".tdata","awT",@progbits
++foo:	.long	25
++	.text
++	ldw	.d2t1	*+B14($GOT_TLSMOD(foo)), A4
++	ldw	.d2t1	*+B14($GOT_TBR(foo)), A5
++	ldw	.d2t1	*+B14($GOT_TPR_BYTE(foo)), A5
++	mvk	.s1	$TPR_BYTE(foo), A5'
++	tls_first_major=2
++	tls_first_minor=39
++	tls_as_opt="-mdsbt -mtp-gplyb"
++	;;
+   tilegx*-*-*)
+       conftest_s='
+ 	.section ".tdata","awT",@progbits
+diff --git a/gcc/configure.ac b/gcc/configure.ac
+index e1fa8af5e4f4..92e7de991458 100644
+--- a/gcc/configure.ac
++++ b/gcc/configure.ac
+@@ -3522,6 +3522,19 @@ foo:	.long	25
+ 	tls_first_minor=22
+ 	tls_as_opt="--fatal-warnings"
+ 	;;
++  tic6x-*-*)
++    conftest_s='
++	.section ".tdata","awT",@progbits
++foo:	.long	25
++	.text
++	ldw	.d2t1	*+B14($GOT_TLSMOD(foo)), A4
++	ldw	.d2t1	*+B14($GOT_TBR(foo)), A5
++	ldw	.d2t1	*+B14($GOT_TPR_BYTE(foo)), A5
++	mvk	.s1	$TPR_BYTE(foo), A5'
++	tls_first_major=2
++	tls_first_minor=39
++	tls_as_opt="-mdsbt -mtp-gplyb"
++	;;
+   tilegx*-*-*)
+       conftest_s='
+ 	.section ".tdata","awT",@progbits
