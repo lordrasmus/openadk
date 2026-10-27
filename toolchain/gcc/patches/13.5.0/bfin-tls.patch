@@ -1,0 +1,206 @@
+diff --git a/gcc/config/bfin/bfin.cc b/gcc/config/bfin/bfin.cc
+index c70d2281f068..7c9ef1dfcee2 100644
+--- a/gcc/config/bfin/bfin.cc
++++ b/gcc/config/bfin/bfin.cc
+@@ -53,6 +53,7 @@
+ #include "hw-doloop.h"
+ #include "dumpfile.h"
+ #include "builtins.h"
++#include "rtl-iter.h"
+ #include "opts.h"
+ 
+ /* This file should be included last.  */
+@@ -1913,10 +1914,64 @@ emit_pic_move (rtx *operands, machine_mode mode ATTRIBUTE_UNUSED)
+    Returns true if no further code must be generated, false if the caller
+    should generate an insn to move OPERANDS[1] to OPERANDS[0].  */
+ 
++/* Return true if X refers to a thread-local symbol.  */
++
++static bool
++bfin_tls_referenced_p (rtx x)
++{
++  subrtx_iterator::array_type array;
++  FOR_EACH_SUBRTX (iter, array, x, ALL)
++    if (GET_CODE (*iter) == SYMBOL_REF && SYMBOL_REF_TLS_MODEL (*iter) != 0)
++      return true;
++  return false;
++}
++
++/* Return the address of the thread-local symbol X, possibly plus an
++   offset, in a register.  Only the local-exec model exists: the thread
++   pointer is B3 and the linker of a static program knows the offset.  */
++
++static rtx
++bfin_legitimize_tls_address (rtx x)
++{
++  rtx sym = x, addend = NULL_RTX, off, tp, dest;
++
++  if (GET_CODE (x) == CONST)
++    {
++      sym = XEXP (XEXP (x, 0), 0);
++      addend = XEXP (XEXP (x, 0), 1);
++    }
++  if (flag_pic || TARGET_FDPIC || TARGET_ID_SHARED_LIBRARY)
++    sorry ("thread-local storage in position-independent code");
++
++  off = gen_reg_rtx (Pmode);
++  emit_insn (gen_load_tpoff (off, sym));
++  tp = gen_reg_rtx (Pmode);
++  emit_move_insn (tp, gen_rtx_REG (Pmode, REG_B3));
++  dest = gen_reg_rtx (Pmode);
++  emit_insn (gen_addsi3 (dest, tp, off));
++  if (addend)
++    dest = force_reg (Pmode, gen_rtx_PLUS (Pmode, dest, addend));
++  return dest;
++}
++
+ bool
+ expand_move (rtx *operands, machine_mode mode)
+ {
+   rtx op = operands[1];
++
++  if (mode == SImode && bfin_tls_referenced_p (op))
++    {
++      gcc_assert (can_create_pseudo_p ());
++      op = bfin_legitimize_tls_address (op);
++      if (GET_CODE (operands[0]) == MEM)
++	{
++	  emit_move_insn (operands[0], op);
++	  return true;
++	}
++      operands[1] = op;
++      return false;
++    }
++
+   if ((TARGET_ID_SHARED_LIBRARY || TARGET_FDPIC)
+       && SYMBOLIC_CONST (op))
+     emit_pic_move (operands, mode);
+@@ -2779,6 +2834,9 @@ bfin_legitimate_constant_p (machine_mode mode ATTRIBUTE_UNUSED, rtx x)
+   rtx sym;
+   HOST_WIDE_INT offset;
+ 
++  if (bfin_tls_referenced_p (x))
++    return false;
++
+   if (GET_CODE (x) != CONST)
+     return true;
+ 
+@@ -5737,6 +5795,12 @@ bfin_conditional_register_usage (void)
+       fixed_regs[PIC_OFFSET_TABLE_REGNUM] = 1;
+       call_used_regs[PIC_OFFSET_TABLE_REGNUM] = 1;
+     }
++  /* B3 holds the thread pointer.  */
++  if (targetm.have_tls)
++    {
++      fixed_regs[REG_B3] = 1;
++      call_used_regs[REG_B3] = 1;
++    }
+ }
+ 
+ #undef TARGET_INIT_BUILTINS
+@@ -5849,6 +5913,11 @@ bfin_conditional_register_usage (void)
+ #undef TARGET_CONDITIONAL_REGISTER_USAGE
+ #define TARGET_CONDITIONAL_REGISTER_USAGE bfin_conditional_register_usage
+ 
++#ifdef HAVE_AS_TLS
++#undef TARGET_HAVE_TLS
++#define TARGET_HAVE_TLS HAVE_AS_TLS
++#endif
++
+ #undef TARGET_ASM_TRAMPOLINE_TEMPLATE
+ #define TARGET_ASM_TRAMPOLINE_TEMPLATE bfin_asm_trampoline_template
+ #undef TARGET_TRAMPOLINE_INIT
+diff --git a/gcc/config/bfin/bfin.h b/gcc/config/bfin/bfin.h
+index c25f41f68399..8f5a8b8441c5 100644
+--- a/gcc/config/bfin/bfin.h
++++ b/gcc/config/bfin/bfin.h
+@@ -207,9 +207,17 @@
+   %{mfast-fp:-lbffastfp} %G %{!nolibc:%L} %{mfast-fp:-lbffastfp} %G \
+ "
+ 
++/* With TLS, B3 holds the thread pointer: mark the objects, so that ld
++   refuses to mix them with code that may change B3.  */
++#ifdef HAVE_AS_TLS
++#define BFIN_TLS_ASM_SPEC " -mtp-b3"
++#else
++#define BFIN_TLS_ASM_SPEC ""
++#endif
++
+ #undef  ASM_SPEC
+ #define ASM_SPEC "\
+-    %{mno-fdpic:-mnopic} %{mfdpic}"
++    %{mno-fdpic:-mnopic} %{mfdpic}" BFIN_TLS_ASM_SPEC
+ 
+ #define LINK_SPEC "\
+ %{h*} %{v:-V} \
+diff --git a/gcc/config/bfin/bfin.md b/gcc/config/bfin/bfin.md
+index 9b5ab0717786..bb55da447ce0 100644
+--- a/gcc/config/bfin/bfin.md
++++ b/gcc/config/bfin/bfin.md
+@@ -138,7 +138,8 @@
+    ;; Distinguish a 32-bit version of an insn from a 16-bit version.
+    (UNSPEC_32BIT 11)
+    (UNSPEC_NOP 12)
+-   (UNSPEC_ATOMIC 13)])
++   (UNSPEC_ATOMIC 13)
++   (UNSPEC_TPOFF 14)])
+ 
+ (define_constants
+   [(UNSPEC_VOLATILE_CSYNC 1)
+@@ -452,6 +453,16 @@
+    (set_attr "type" "movcc")
+    (set_attr "seq_insns" "*,*,multi")])
+ 
++;; The offset of a thread-local variable from the thread pointer (B3).
++(define_insn "load_tpoff"
++  [(set (match_operand:SI 0 "register_operand" "=da")
++	(unspec:SI [(match_operand:SI 1 "" "")] UNSPEC_TPOFF))]
++  ""
++  "%h0 = %1@TPOFF;\n\t%d0 = %1@TPOFF;"
++  [(set_attr "type" "mvi")
++   (set_attr "length" "8")
++   (set_attr "seq_insns" "multi")])
++
+ ;; Insns to load HIGH and LO_SUM
+ 
+ (define_insn "movsi_high"
+diff --git a/gcc/configure b/gcc/configure
+index 6cb58cd6ec60..f12bbaadb6a3 100755
+--- a/gcc/configure
++++ b/gcc/configure
+@@ -25839,6 +25839,15 @@ foo:
+ 	.section ".tdata","awT",@progbits'
+ 	tls_as_opt="--fatal-warnings"
+ 	;;
++  bfin*-*-*)
++    conftest_s='
++	.section ".tdata","awT",@progbits
++foo:	.long	25
++	.text
++	P0.L = foo@TPOFF;
++	P0.H = foo@TPOFF;'
++	tls_as_opt='-mtp-b3'
++	;;
+   aarch64*-*-*)
+     conftest_s='
+ 	.section ".tdata","awT",%progbits
+diff --git a/gcc/configure.ac b/gcc/configure.ac
+index 8382b4e7b3fe..c4a4295d0c37 100644
+--- a/gcc/configure.ac
++++ b/gcc/configure.ac
+@@ -3972,6 +3972,15 @@ foo:
+ 	.section ".tdata","awT",@progbits'
+ 	tls_as_opt="--fatal-warnings"
+ 	;;
++  bfin*-*-*)
++    conftest_s='
++	.section ".tdata","awT",@progbits
++foo:	.long	25
++	.text
++	P0.L = foo@TPOFF;
++	P0.H = foo@TPOFF;'
++	tls_as_opt='-mtp-b3'
++	;;
+   aarch64*-*-*)
+     conftest_s='
+ 	.section ".tdata","awT",%progbits

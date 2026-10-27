@@ -1,0 +1,454 @@
+diff --git a/bfd/bfd-in2.h b/bfd/bfd-in2.h
+index e49d67316f3..169e4b6e841 100644
+--- a/bfd/bfd-in2.h
++++ b/bfd/bfd-in2.h
+@@ -4489,6 +4489,11 @@ enum bfd_reloc_code_real
+   BFD_RELOC_BFIN_FUNCDESC_GOTOFFLO,
+   BFD_RELOC_BFIN_GOTOFF17M4,
+ 
++  /* ADI Blackfin offset of a thread-local variable from the thread pointer,
++     low and high half.  */
++  BFD_RELOC_BFIN_TLS_TPOFF_LO,
++  BFD_RELOC_BFIN_TLS_TPOFF_HI,
++
+   /* ADI Blackfin GOT relocation.  */
+   BFD_RELOC_BFIN_GOT,
+ 
+diff --git a/bfd/elf32-bfin.c b/bfd/elf32-bfin.c
+index 8be69ead976..634a6979922 100644
+--- a/bfd/elf32-bfin.c
++++ b/bfd/elf32-bfin.c
+@@ -414,7 +414,7 @@ bfin_bfd_reloc (bfd *abfd,
+    the relocation stack. .  */
+ 
+ #define BFIN_RELOC_MIN 0
+-#define BFIN_RELOC_MAX 0x21
++#define BFIN_RELOC_MAX 0x23
+ #define BFIN_GNUEXT_RELOC_MIN 0x40
+ #define BFIN_GNUEXT_RELOC_MAX 0x43
+ #define BFIN_ARELOC_MIN 0xE0
+@@ -929,6 +929,38 @@ static reloc_howto_type bfin_howto_table [] =
+ 	 0xffff,		/* src_mask */
+ 	 0xffff,		/* dst_mask */
+ 	 false),		/* pcrel_offset */
++
++  /* The lower 16 bits of the offset of a thread-local variable from
++     the thread pointer.  */
++  HOWTO (R_BFIN_TLS_TPOFF_LO,	/* type */
++	 0,			/* rightshift */
++	 2,			/* size */
++	 16,			/* bitsize */
++	 false,			/* pc_relative */
++	 0,			/* bitpos */
++	 complain_overflow_dont, /* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_BFIN_TLS_TPOFF_LO",	/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0xffff,		/* dst_mask */
++	 false),		/* pcrel_offset */
++
++  /* The higher 16 bits of the offset of a thread-local variable from
++     the thread pointer.  */
++  HOWTO (R_BFIN_TLS_TPOFF_HI,	/* type */
++	 16,			/* rightshift */
++	 2,			/* size */
++	 16,			/* bitsize */
++	 false,			/* pc_relative */
++	 0,			/* bitpos */
++	 complain_overflow_dont, /* complain_on_overflow */
++	 bfd_elf_generic_reloc,	/* special_function */
++	 "R_BFIN_TLS_TPOFF_HI",	/* name */
++	 false,			/* partial_inplace */
++	 0,			/* src_mask */
++	 0xffff,		/* dst_mask */
++	 false),		/* pcrel_offset */
+ };
+ 
+ static reloc_howto_type bfin_gnuext_howto_table [] =
+@@ -1036,6 +1068,8 @@ static const struct bfin_reloc_map bfin_reloc_map [] =
+   { BFD_RELOC_BFIN_GOTOFF17M4,   R_BFIN_GOTOFF17M4 },
+   { BFD_RELOC_HI16_GOTOFF,		R_BFIN_GOTOFFHI },
+   { BFD_RELOC_LO16_GOTOFF,		R_BFIN_GOTOFFLO },
++  { BFD_RELOC_BFIN_TLS_TPOFF_LO,	R_BFIN_TLS_TPOFF_LO },
++  { BFD_RELOC_BFIN_TLS_TPOFF_HI,	R_BFIN_TLS_TPOFF_HI },
+ 
+   { BFD_RELOC_VTABLE_INHERIT,		R_BFIN_GNU_VTINHERIT },
+   { BFD_RELOC_VTABLE_ENTRY,		R_BFIN_GNU_VTENTRY },
+@@ -1562,6 +1596,27 @@ bfin_relocate_section (struct bfd_link_info *info,
+ 	  }
+ 	  /* Fall through.  */
+ 
++	case R_BFIN_TLS_TPOFF_LO:
++	case R_BFIN_TLS_TPOFF_HI:
++	  {
++	    /* Variant I: the thread pointer points to an 8-byte TCB, the
++	       executable's TLS block follows at the alignment of the TLS
++	       segment.  Only a static executable knows the offset.  */
++	    asection *tls_sec = elf_hash_table (info)->tls_sec;
++
++	    if (bfd_link_pic (info) || tls_sec == NULL)
++	      {
++		r = bfd_reloc_notsupported;
++		goto report_error;
++	      }
++	    relocation += rel->r_addend - tls_sec->vma
++			  + align_power ((bfd_vma) 8, tls_sec->alignment_power);
++	    r = _bfd_final_link_relocate (howto, input_bfd, input_section,
++					  contents, rel->r_offset,
++					  relocation, 0);
++	  }
++	  break;
++
+ 	default:
+ 	do_default:
+ 	  r = bfin_final_link_relocate (rel, howto, input_bfd, input_section,
+@@ -4736,6 +4791,9 @@ elf32_bfin_print_private_bfd_data (bfd * abfd, void * ptr)
+   if (flags & EF_BFIN_FDPIC)
+     fprintf (file, " -mfdpic");
+ 
++  if (flags & EF_BFIN_TP_B3)
++    fprintf (file, " -mtp-b3");
++
+   fputc ('\n', file);
+ 
+   return true;
+@@ -4790,6 +4848,37 @@ elf32_bfin_merge_private_bfd_data (bfd *ibfd, struct bfd_link_info *info)
+ 	   ibfd);
+     }
+ 
++  /* Code that may use B3 as a scratch register must not meet code that
++     expects the thread pointer there.  Objects without code do not
++     matter; the first one with code decides.  */
++  {
++    static bfd *tp_decided_for;
++    asection *sec;
++
++    for (sec = ibfd->sections; sec != NULL; sec = sec->next)
++      if ((sec->flags & SEC_CODE) != 0 && sec->size != 0)
++	break;
++    if (sec != NULL && tp_decided_for != obfd)
++      {
++	tp_decided_for = obfd;
++	elf_elfheader (obfd)->e_flags &= ~EF_BFIN_TP_B3;
++	elf_elfheader (obfd)->e_flags |= new_flags & EF_BFIN_TP_B3;
++      }
++    else if (sec != NULL
++	     && ((new_flags ^ elf_elfheader (obfd)->e_flags) & EF_BFIN_TP_B3))
++	{
++	  error = true;
++	  if (new_flags & EF_BFIN_TP_B3)
++	    _bfd_error_handler
++	      (_("%pB: keeps B3 for the thread pointer, but code linked "
++		 "before it may change B3"), ibfd);
++	  else
++	    _bfd_error_handler
++	      (_("%pB: may change B3, which holds the thread pointer of "
++		 "code linked before it"), ibfd);
++	}
++  }
++
+   if (error)
+     bfd_set_error (bfd_error_bad_value);
+ 
+diff --git a/bfd/libbfd.h b/bfd/libbfd.h
+index 27bc0875cf6..4a9e6b17827 100644
+--- a/bfd/libbfd.h
++++ b/bfd/libbfd.h
+@@ -1907,6 +1907,8 @@ static const char *const bfd_reloc_code_real_names[] = { "@@uninitialized@@",
+   "BFD_RELOC_BFIN_FUNCDESC_GOTOFFHI",
+   "BFD_RELOC_BFIN_FUNCDESC_GOTOFFLO",
+   "BFD_RELOC_BFIN_GOTOFF17M4",
++  "BFD_RELOC_BFIN_TLS_TPOFF_LO",
++  "BFD_RELOC_BFIN_TLS_TPOFF_HI",
+   "BFD_RELOC_BFIN_GOT",
+   "BFD_RELOC_BFIN_PLTPC",
+   "BFD_ARELOC_BFIN_PUSH",
+diff --git a/bfd/reloc.c b/bfd/reloc.c
+index 6b9e00da5d6..5bd45144a1b 100644
+--- a/bfd/reloc.c
++++ b/bfd/reloc.c
+@@ -3415,6 +3415,13 @@ ENUMX
+   BFD_RELOC_BFIN_GOTOFF17M4
+ ENUMDOC
+   ADI Blackfin FD-PIC relocations.
++ENUM
++  BFD_RELOC_BFIN_TLS_TPOFF_LO
++ENUMX
++  BFD_RELOC_BFIN_TLS_TPOFF_HI
++ENUMDOC
++  ADI Blackfin offset of a thread-local variable from the thread pointer,
++  low and high half.
+ ENUM
+   BFD_RELOC_BFIN_GOT
+ ENUMDOC
+diff --git a/gas/config/bfin-aux.h b/gas/config/bfin-aux.h
+index 6a1cc18e0ed..4cc225325a8 100644
+--- a/gas/config/bfin-aux.h
++++ b/gas/config/bfin-aux.h
+@@ -30,6 +30,7 @@ INSTR_T bfin_gen_dsp32alu (int, int, int, int, int, REG_T, REG_T, REG_T, REG_T);
+ INSTR_T bfin_gen_dsp32shift (int, REG_T, REG_T, REG_T, int, int);
+ INSTR_T bfin_gen_dsp32shiftimm (int, REG_T, int, REG_T, int, int);
+ INSTR_T bfin_gen_ldimmhalf (REG_T, int, int, int, Expr_Node *, int);
++INSTR_T bfin_gen_ldimmhalf_tpoff (REG_T, int, Expr_Node *);
+ INSTR_T bfin_gen_ldstidxi (REG_T, REG_T, int, int, int, Expr_Node *);
+ INSTR_T bfin_gen_ldst (REG_T, REG_T, int, int, int, int);
+ INSTR_T bfin_gen_ldstii (REG_T, REG_T, Expr_Node *, int, int);
+diff --git a/gas/config/bfin-lex.l b/gas/config/bfin-lex.l
+index 0bf3ba2814a..046a6176711 100644
+--- a/gas/config/bfin-lex.l
++++ b/gas/config/bfin-lex.l
+@@ -244,6 +244,7 @@ int yylex (void);
+ [aA]0           _REG.regno = REG_A0;  return REG_A_DOUBLE_ZERO;
+ [Gg][Oo][Tt]	return GOT;
+ [Gg][Oo][Tt]"17"[Mm]"4" return GOT17M4;
++[Tt][Pp][Oo][Ff][Ff]	return TPOFF;
+ [Ff][Uu][Nn][Cc][Dd][Ee][Ss][Cc]"_"[Gg][Oo][Tt]"17"[Mm]"4" return FUNCDESC_GOT17M4;
+ [Pp][Ll][Tt][Pp][Cc]	return PLTPC;
+ 
+diff --git a/gas/config/bfin-parse.y b/gas/config/bfin-parse.y
+index b7a3da38654..e7fe4ac3062 100644
+--- a/gas/config/bfin-parse.y
++++ b/gas/config/bfin-parse.y
+@@ -570,7 +570,7 @@ dsp32shiftimm in slot1 and P-reg Store in slot2 Not Supported");
+ %token STATUS_REG
+ %token MNOP
+ %token SYMBOL NUMBER
+-%token GOT GOT17M4 FUNCDESC_GOT17M4
++%token GOT GOT17M4 FUNCDESC_GOT17M4 TPOFF
+ %token AT PLTPC
+ 
+ /* Types.  */
+@@ -630,7 +630,7 @@ dsp32shiftimm in slot1 and P-reg Store in slot2 Not Supported");
+ %type <expr> got
+ %type <expr> got_or_expr
+ %type <expr> pltpc
+-%type <value> any_gotrel GOT GOT17M4 FUNCDESC_GOT17M4
++%type <value> any_gotrel GOT GOT17M4 FUNCDESC_GOT17M4 TPOFF
+ 
+ /* Precedence rules.  */
+ %left BAR
+@@ -1276,6 +1276,18 @@ asm_1:
+ 	    return yyerror ("Low reg expected");
+ 	}
+ 
++	| HALF_REG ASSIGN got
++	{
++	  notethat ("LDIMMhalf: pregs_half = sym@TPOFF\n");
++
++	  if ($3->value.i_value != BFD_RELOC_BFIN_TLS_TPOFF_LO)
++	    return yyerror ("Bad relocation for load immediate");
++	  if (!IS_DREG ($1) && !IS_PREG ($1))
++	    return yyerror ("Wrong register for load immediate");
++
++	  $$ = bfin_gen_ldimmhalf_tpoff (&$1, IS_H ($1), $3->Left_Child);
++	}
++
+ 	| HALF_REG ASSIGN expr
+ 	{
+ 	  notethat ("LDIMMhalf: pregs_half = imm16\n");
+@@ -4387,6 +4399,8 @@ any_gotrel:
+ 	{ $$ = BFD_RELOC_BFIN_GOT17M4; }
+ 	| FUNCDESC_GOT17M4
+ 	{ $$ = BFD_RELOC_BFIN_FUNCDESC_GOT17M4; }
++	| TPOFF
++	{ $$ = BFD_RELOC_BFIN_TLS_TPOFF_LO; }
+ 	;
+ 
+ got:	symbol AT any_gotrel
+diff --git a/gas/config/tc-bfin.c b/gas/config/tc-bfin.c
+index 1c6b7339ab8..aa8d88a9fe5 100644
+--- a/gas/config/tc-bfin.c
++++ b/gas/config/tc-bfin.c
+@@ -106,6 +106,43 @@ bfin_pic_ptr (int nbytes)
+   demand_empty_rest_of_line ();
+ }
+ 
++/* With -mtp-b3 B3 holds the thread pointer: an instruction may write
++   it only right after .tp_write.  */
++static bool bfin_tp_write_ok;
++
++static void
++bfin_tp_write (int ignored ATTRIBUTE_UNUSED)
++{
++  bfin_tp_write_ok = true;
++  demand_empty_rest_of_line ();
++}
++
++/* Return true if LINE assigns to B3 or one of its halves.  */
++
++static bool
++bfin_writes_b3 (const char *line)
++{
++  const char *p;
++
++  for (p = line; *p; p++)
++    {
++      const char *q = p + 2;
++
++      if (TOLOWER (p[0]) != 'b' || p[1] != '3'
++	  || (p > line && (ISALNUM (p[-1]) || p[-1] == '_')))
++	continue;
++      if (*q == '.' && (TOLOWER (q[1]) == 'l' || TOLOWER (q[1]) == 'h'))
++	q += 2;
++      if (ISALNUM (*q) || *q == '_')
++	continue;
++      while (*q == ' ' || *q == '\t')
++	q++;
++      if (*q == '=' && q[1] != '=')
++	return true;
++    }
++  return false;
++}
++
+ const pseudo_typeS md_pseudo_table[] = {
+   {"align", s_align_bytes, 0},
+   {"byte2", cons, 2},
+@@ -118,6 +155,7 @@ const pseudo_typeS md_pseudo_table[] = {
+   {"p", s_ignore, 0},
+   {"pdata", s_ignore, 0},
+   {"var", s_ignore, 0},
++  {"tp_write", bfin_tp_write, 0},
+   {0, 0, 0}
+ };
+ 
+@@ -319,6 +357,7 @@ const char md_shortopts[] = "";
+ #define OPTION_FDPIC		(OPTION_MD_BASE)
+ #define OPTION_NOPIC		(OPTION_MD_BASE + 1)
+ #define OPTION_MCPU		(OPTION_MD_BASE + 2)
++#define OPTION_TP_B3		(OPTION_MD_BASE + 3)
+ 
+ const struct option md_longopts[] =
+ {
+@@ -326,6 +365,7 @@ const struct option md_longopts[] =
+   { "mfdpic",		no_argument,		NULL, OPTION_FDPIC      },
+   { "mnopic",		no_argument,		NULL, OPTION_NOPIC      },
+   { "mno-fdpic",	no_argument,		NULL, OPTION_NOPIC      },
++  { "mtp-b3",		no_argument,		NULL, OPTION_TP_B3      },
+   { NULL,		no_argument,		NULL, 0                 },
+ };
+ 
+@@ -417,6 +457,10 @@ md_parse_option (int c ATTRIBUTE_UNUSED, const char *arg ATTRIBUTE_UNUSED)
+       bfin_flags &= ~(EF_BFIN_FDPIC);
+       bfin_pic_flag = 0;
+       break;
++
++    case OPTION_TP_B3:
++      bfin_flags |= EF_BFIN_TP_B3;
++      break;
+     }
+ 
+   return 1;
+@@ -428,6 +472,7 @@ md_show_usage (FILE * stream)
+   fprintf (stream, _(" Blackfin specific assembler options:\n"));
+   fprintf (stream, _("  -mcpu=<cpu[-sirevision]> specify the name of the target CPU\n"));
+   fprintf (stream, _("  -mfdpic                  assemble for the FDPIC ABI\n"));
++  fprintf (stream, _("  -mtp-b3                  mark the code as keeping B3 for the thread pointer\n"));
+   fprintf (stream, _("  -mno-fdpic/-mnopic       disable -mfdpic\n"));
+ }
+ 
+@@ -489,6 +534,11 @@ md_assemble (char *line)
+   current_inputline[len] = ';';
+   current_inputline[len + 1] = '\0';
+ 
++  if ((bfin_flags & EF_BFIN_TP_B3) && !bfin_tp_write_ok
++      && bfin_writes_b3 (line))
++    as_bad (_("B3 holds the thread pointer; write it only after .tp_write"));
++  bfin_tp_write_ok = false;
++
+   state = parse (current_inputline);
+   if (state == NO_INSN_GENERATED)
+     return;
+@@ -761,6 +811,14 @@ md_apply_fix (fixS *fixP, valueT *valueP, segT seg ATTRIBUTE_UNUSED)
+       fixP->fx_done = false;
+       break;
+ 
++    case BFD_RELOC_BFIN_TLS_TPOFF_LO:
++    case BFD_RELOC_BFIN_TLS_TPOFF_HI:
++      /* Only the linker knows the offset.  */
++      if (fixP->fx_addsy)
++	S_SET_THREAD_LOCAL (fixP->fx_addsy);
++      fixP->fx_done = false;
++      return;
++
+     default:
+       if ((BFD_ARELOC_BFIN_PUSH > fixP->fx_r_type) || (BFD_ARELOC_BFIN_COMP < fixP->fx_r_type))
+ 	{
+@@ -846,6 +904,9 @@ bfin_fix_adjustable (fixS *fixP)
+   /* Adjust_reloc_syms doesn't know about the GOT.  */
+     case BFD_RELOC_BFIN_GOT:
+     case BFD_RELOC_BFIN_PLTPC:
++  /* Keep the symbol, so that it stays thread-local.  */
++    case BFD_RELOC_BFIN_TLS_TPOFF_LO:
++    case BFD_RELOC_BFIN_TLS_TPOFF_HI:
+   /* We need the symbol name for the VTABLE entries.  */
+     case BFD_RELOC_VTABLE_INHERIT:
+     case BFD_RELOC_VTABLE_ENTRY:
+@@ -981,6 +1042,8 @@ Expr_Node_Gen_Reloc (Expr_Node * head, int parent_reloc)
+ 	case BFD_RELOC_BFIN_16_IMM:
+ 	case BFD_RELOC_BFIN_16_LOW:
+ 	case BFD_RELOC_BFIN_16_HIGH:
++	case BFD_RELOC_BFIN_TLS_TPOFF_LO:
++	case BFD_RELOC_BFIN_TLS_TPOFF_HI:
+ 	  note1 = conscode (gencode (value), NULL_CODE);
+ 	  pcrel = 0;
+ 	  break;
+@@ -1333,6 +1396,25 @@ bfin_gen_linkage (int R, int framesize)
+ 
+ /* Load and Store.  */
+ 
++/* reg.l = sym@TPOFF or reg.h = sym@TPOFF.  */
++
++INSTR_T
++bfin_gen_ldimmhalf_tpoff (REG_T reg, int H, Expr_Node *sym)
++{
++  int grp, S = 0, Z = 0;
++  INIT (LDIMMhalf);
++
++  ASSIGN (H);
++  ASSIGN (S);
++  ASSIGN (Z);
++  ASSIGN_R (reg);
++  grp = (GROUP (reg));
++  ASSIGN (grp);
++  return conscode (gencode (HI (c_code.opcode)),
++		   Expr_Node_Gen_Reloc (sym, H ? BFD_RELOC_BFIN_TLS_TPOFF_HI
++					   : BFD_RELOC_BFIN_TLS_TPOFF_LO));
++}
++
+ INSTR_T
+ bfin_gen_ldimmhalf (REG_T reg, int H, int S, int Z, Expr_Node * phword, int rel)
+ {
+@@ -1396,6 +1478,11 @@ bfin_gen_ldstidxi (REG_T ptr, REG_T reg, int W, int sz, int Z, Expr_Node * poffs
+ 	}
+       else if (poffset->type != Expr_Node_GOT_Reloc)
+ 	abort ();
++      else if (poffset->value.i_value == BFD_RELOC_BFIN_TLS_TPOFF_LO)
++	{
++	  as_bad (_("@TPOFF is only valid in a load immediate"));
++	  return NULL_CODE;
++	}
+ 
+       return conscode (gencode (HI (c_code.opcode)),
+ 		       Expr_Node_Gen_Reloc(poffset->Left_Child,
+diff --git a/include/elf/bfin.h b/include/elf/bfin.h
+index 6aa6b0e4d75..2613da11b90 100644
+--- a/include/elf/bfin.h
++++ b/include/elf/bfin.h
+@@ -57,6 +57,8 @@ START_RELOC_NUMBERS (elf_bfin_reloc_type)
+   RELOC_NUMBER (R_BFIN_GOTOFF17M4, 0x1f)
+   RELOC_NUMBER (R_BFIN_GOTOFFHI, 0x20)
+   RELOC_NUMBER (R_BFIN_GOTOFFLO, 0x21)
++  RELOC_NUMBER (R_BFIN_TLS_TPOFF_LO, 0x22) /* preg.l = sym@TPOFF */
++  RELOC_NUMBER (R_BFIN_TLS_TPOFF_HI, 0x23) /* preg.h = sym@TPOFF */
+ 
+   RELOC_NUMBER (R_BFIN_PUSH, 0xE0)
+   RELOC_NUMBER (R_BFIN_CONST, 0xE1)
+@@ -90,6 +92,7 @@ END_RELOC_NUMBERS (R_BFIN_max)
+ 
+ #define EF_BFIN_CODE_IN_L1	0x00000010	/* --code-in-l1 */
+ #define EF_BFIN_DATA_IN_L1	0x00000020	/* --data-in-l1 */
++#define EF_BFIN_TP_B3		0x00000040	/* -mtp-b3: B3 holds the thread pointer */
+ 
+ #define	EF_BFIN_PIC_FLAGS	(EF_BFIN_PIC | EF_BFIN_FDPIC)
+ #endif /* _ELF_BFIN_H */

@@ -339,6 +339,13 @@ ifeq ($(ADK_TARGET_CPU_X86_I686),y)
 endif
 endif
 
+# bfin: TLS is local-exec only, which position-independent code cannot use
+ifeq ($(ADK_TARGET_ARCH_BFIN),y)
+ifeq ($(ADK_TARGET_BINFMT_FLAT)$(ADK_TARGET_WITH_NPTL),yy)
+	$(SED) 's/.*\(DOPIC\).*/# \1 is not set/' ${WRKBUILD}/.config
+endif
+endif
+
 # m68k
 ifeq ($(ADK_TARGET_ARCH_M68K),y)
 ifeq ($(ADK_TARGET_WITH_MMU),)
