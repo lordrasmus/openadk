@@ -97,8 +97,8 @@ ifeq ($(ADK_TARGET_OS_BAREMETAL),y)
 GCC_FINAL_CONFOPTS:=	--disable-libatomic
 endif
 
-# libatomic has no c6x port
-ifeq ($(ADK_TARGET_ARCH_C6X),y)
+# libatomic has no bfin or c6x port
+ifneq ($(ADK_TARGET_ARCH_BFIN)$(ADK_TARGET_ARCH_C6X),)
 GCC_FINAL_CONFOPTS:=	$(subst --enable-libatomic,--disable-libatomic,$(GCC_FINAL_CONFOPTS))
 endif
 
