@@ -97,8 +97,8 @@ ifeq ($(ADK_TARGET_OS_BAREMETAL),y)
 GCC_FINAL_CONFOPTS:=	--disable-libatomic
 endif
 
-# libatomic has no bfin or c6x port
-ifneq ($(ADK_TARGET_ARCH_BFIN)$(ADK_TARGET_ARCH_C6X),)
+# libatomic's configure.tgt knows *-linux* only, not *-uclinux*
+ifneq ($(findstring uclinux,$(GNU_TARGET_NAME)),)
 GCC_FINAL_CONFOPTS:=	$(subst --enable-libatomic,--disable-libatomic,$(GCC_FINAL_CONFOPTS))
 endif
 
