@@ -103,6 +103,14 @@ ifneq ($(findstring uclinux,$(GNU_TARGET_NAME))$(ADK_TARGET_BINFMT_FLAT),)
 GCC_FINAL_CONFOPTS:=	$(subst --enable-libatomic,--disable-libatomic,$(GCC_FINAL_CONFOPTS))
 endif
 
+# riscv FLAT programs are built with -fPIC, and the loader relocates
+# every GOT word; a TLS offset kept there would be relocated too
+ifneq ($(ADK_TARGET_ARCH_RISCV32)$(ADK_TARGET_ARCH_RISCV64),)
+ifeq ($(ADK_TARGET_BINFMT_FLAT),y)
+GCC_CONFOPTS+=		--with-specs='%{!ftls-model=*:-ftls-model=local-exec}'
+endif
+endif
+
 ifeq ($(ADK_TARGET_LIB_NEWLIB),y)
 GCC_FINAL_CONFOPTS+=	--with-newlib
 endif
