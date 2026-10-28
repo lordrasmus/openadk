@@ -1,0 +1,13 @@
+--- a/gcc/config/m68k/m68k.md	2026-10-28 02:03:00.963411446 +0100
++++ b/gcc/config/m68k/m68k.md	2026-10-28 02:03:01.131415774 +0100
+@@ -6261,7 +6261,9 @@
+     }
+   else if (MOTOROLA)
+     {
+-      if (TARGET_COLDFIRE)
++      /* The 68000 and 68010 have no 32-bit displacement either, and a
++	 16-bit one cannot reach the GOT of a program larger than 32 KiB.  */
++      if (TARGET_COLDFIRE || !TARGET_68020)
+ 	/* Load the full 32-bit PC-relative offset of
+ 	   _GLOBAL_OFFSET_TABLE_ into the PIC register, then use it to
+ 	   calculate the absolute value.  The offset and "lea"
