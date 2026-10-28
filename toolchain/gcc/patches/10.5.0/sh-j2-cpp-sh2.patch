@@ -1,0 +1,16 @@
+--- a/gcc/config/sh/sh-c.c	2026-10-28 08:54:48.477991957 +0100
++++ b/gcc/config/sh/sh-c.c	2026-10-28 08:54:48.610995125 +0100
+@@ -91,6 +91,13 @@
+       builtin_define ("__sh2__");
+       builtin_define ("__SH2__");
+       break;
++    /* The J2 runs SH-2 code; the C library picks the SH-2 trap numbers
++       for system calls by __sh2__.  */
++    case PROCESSOR_SHJ2:
++      builtin_define ("__sh2__");
++      builtin_define ("__SH2__");
++      builtin_define ("__J2__");
++      break;
+     case PROCESSOR_SH2E:
+       builtin_define ("__SH2E__");
+       break;
