@@ -1,0 +1,14 @@
+--- a/libgcc/config/m68k/linux-unwind.h	2026-10-28 02:32:23.161585308 +0100
++++ b/libgcc/config/m68k/linux-unwind.h	2026-10-28 02:32:23.295588574 +0100
+@@ -99,8 +99,9 @@
+ # error Implement this when uClinux kernel is ported to an FPU architecture
+ #endif
+     }
+-#ifdef __mcoldfire__
+-  /* move.l #__NR_rt_sigreturn,%d0; trap #0 */
++#if defined __mcoldfire__ || defined __uClinux__
++  /* move.l #__NR_rt_sigreturn,%d0; trap #0; without an MMU this is the
++     kernel's ret_from_user_rt_signal on every m68k, the 68000 too.  */
+   else if (pc[0] == 0x203c && pc[1] == 0x0000 &&
+ 	   pc[2] == 0x00ad && pc[3] == 0x4e40)
+ #else
