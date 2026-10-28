@@ -1,6 +1,6 @@
---- a/elf2flt.c	2026-10-28 01:21:02.321472823 +0100
-+++ b/elf2flt.c	2026-10-28 08:19:06.925753969 +0100
-@@ -694,6 +694,10 @@
+--- a/elf2flt.c
++++ b/elf2flt.c
+@@ -699,6 +699,10 @@
  					goto bad_resolved_reloc;
  #elif defined(TARGET_m68k)
  				case R_68K_32:
@@ -11,7 +11,7 @@
  					goto good_32bit_resolved_reloc;
  				case R_68K_PC32:
  				case R_68K_PC16:
-@@ -702,6 +706,10 @@
+@@ -707,6 +711,10 @@
  					   the symbol must be in the data
  					   segment.  */
  				case R_68K_NONE:
@@ -22,7 +22,22 @@
  					continue;
  				default:
  					goto bad_resolved_reloc;
-@@ -1304,6 +1312,14 @@
+@@ -830,6 +838,14 @@
+ 				case R_XTENSA_NDIFF32:
+ #endif
+ 				case R_XTENSA_32_PCREL:
++				/* thread-pointer offsets, fixed at link time */
++				case R_XTENSA_TLSDESC_FN:
++				case R_XTENSA_TLSDESC_ARG:
++				case R_XTENSA_TLS_DTPOFF:
++				case R_XTENSA_TLS_TPOFF:
++				case R_XTENSA_TLS_FUNC:
++				case R_XTENSA_TLS_ARG:
++				case R_XTENSA_TLS_CALL:
+ 					continue;
+ 				case R_XTENSA_32:
+ 				case R_XTENSA_PLT:
+@@ -1314,6 +1330,14 @@
  					sym_addr += sym_vma + q->addend;
  					sym_addr -= q->address;
  					break;
@@ -37,8 +52,8 @@
  #endif /* TARGET_sh2 / TARGET_sh2eb */
  
  #ifdef TARGET_e1
---- a/elf2flt.ld.in	2026-10-28 01:21:02.321472823 +0100
-+++ b/elf2flt.ld.in	2026-10-28 01:21:02.323472872 +0100
+--- a/elf2flt.ld.in
++++ b/elf2flt.ld.in
 @@ -193,6 +193,26 @@
  		KEEP(*(.gcc_except_table.*))
  	} >flatmem
