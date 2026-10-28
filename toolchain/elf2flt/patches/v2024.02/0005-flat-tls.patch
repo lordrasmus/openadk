@@ -1,0 +1,53 @@
+--- a/elf2flt.c	2026-10-28 01:21:02.321472823 +0100
++++ b/elf2flt.c	2026-10-28 01:21:17.248835682 +0100
+@@ -694,6 +694,10 @@
+ 					goto bad_resolved_reloc;
+ #elif defined(TARGET_m68k)
+ 				case R_68K_32:
++				/* addresses of GOT entries for TLS */
++				case R_68K_TLS_GD32:
++				case R_68K_TLS_LDM32:
++				case R_68K_TLS_IE32:
+ 					goto good_32bit_resolved_reloc;
+ 				case R_68K_PC32:
+ 				case R_68K_PC16:
+@@ -702,6 +706,10 @@
+ 					   the symbol must be in the data
+ 					   segment.  */
+ 				case R_68K_NONE:
++				/* thread-pointer offsets, fixed at link time */
++				case R_68K_TLS_LE32:
++				case R_68K_TLS_LE16:
++				case R_68K_TLS_LE8:
+ 					continue;
+ 				default:
+ 					goto bad_resolved_reloc;
+--- a/elf2flt.ld.in	2026-10-28 01:21:02.321472823 +0100
++++ b/elf2flt.ld.in	2026-10-28 01:21:02.323472872 +0100
+@@ -193,6 +193,26 @@
+ 		KEEP(*(.gcc_except_table.*))
+ 	} >flatmem
+ 
++	/* A FLAT program has no PT_TLS.  The C library finds the TLS image
++	   by these symbols; the alignment is stored ahead of it, so that
++	   .tdata and .tbss stay adjacent as the linker's offsets assume.  */
++	.flat_tls : {
++		. = ALIGN(4) ;
++		@SYMBOL_PREFIX@__flat_tls_align = . ;
++		LONG(MAX(ALIGNOF(.tdata), ALIGNOF(.tbss)))
++	} > flatmem
++	.tdata : {
++		@SYMBOL_PREFIX@__tdata_start = . ;
++		*(.tdata .tdata.* .gnu.linkonce.td.*)
++		@SYMBOL_PREFIX@__tdata_end = . ;
++	} > flatmem
++	.tbss : {
++		@SYMBOL_PREFIX@__tbss_start = . ;
++		*(.tbss .tbss.* .gnu.linkonce.tb.*)
++		*(.tcommon)
++		@SYMBOL_PREFIX@__tbss_end = . ;
++	} > flatmem
++
+ 	. = ALIGN(0x10) ;
+ 	@SYMBOL_PREFIX@_edata = . ;
+ 
