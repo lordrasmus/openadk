@@ -1,0 +1,36 @@
+--- a/gcc/config/m68k/m68k.cc	2026-10-28 02:31:09.974801236 +0100
++++ b/gcc/config/m68k/m68k.cc	2026-10-28 02:31:10.111804577 +0100
+@@ -2830,7 +2830,17 @@
+ rtx
+ m68k_legitimize_tls_address (rtx orig)
+ {
+-  switch (SYMBOL_REF_TLS_MODEL (orig))
++  enum tls_model model = SYMBOL_REF_TLS_MODEL (orig);
++
++#ifdef M68K_STATIC_TLS_ONLY
++  /* Every thread-local variable a program that is not position
++     independent refers to is in that program, so the offset from the
++     thread pointer is known at link time and needs no GOT entry.  */
++  if (!flag_pic && model != TLS_MODEL_LOCAL_EXEC)
++    model = TLS_MODEL_LOCAL_EXEC;
++#endif
++
++  switch (model)
+     {
+     case TLS_MODEL_GLOBAL_DYNAMIC:
+       orig = m68k_call_tls_get_addr (orig, orig, RELOC_TLSGD);
+--- a/gcc/config/m68k/uclinux.h	2026-10-28 02:31:09.977801310 +0100
++++ b/gcc/config/m68k/uclinux.h	2026-10-28 02:31:10.111804577 +0100
+@@ -58,6 +58,12 @@
+     }								\
+   while (0)
+ 
++/* uClinux has no shared ELF objects, so a program that is not position
++   independent holds all the thread-local storage it refers to.  A GOT
++   entry for it would also be relocated by the FLAT loader like any
++   other GOT entry, which a thread-pointer offset must not be.  */
++#define M68K_STATIC_TLS_ONLY 1
++
+ /* -msep-data is the default PIC mode on this target.  */
+ #define DRIVER_SELF_SPECS \
+   "%{" FPIE_OR_FPIC_SPEC ":%{!msep-data:%{!mid-shared-library: -msep-data}}}"
