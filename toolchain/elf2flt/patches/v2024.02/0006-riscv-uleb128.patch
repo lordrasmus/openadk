@@ -1,0 +1,12 @@
+--- a/elf2flt.c
++++ b/elf2flt.c
+@@ -868,6 +868,9 @@
+ 				case R_RISCV_SET8:
+ 				case R_RISCV_SET16:
+ 				case R_RISCV_SET32:
++				/* label differences, e.g. in .gcc_except_table */
++				case R_RISCV_SET_ULEB128:
++				case R_RISCV_SUB_ULEB128:
+ 					continue;
+ 				case R_RISCV_32:
+ 				case R_RISCV_64:
