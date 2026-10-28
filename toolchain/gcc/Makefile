@@ -97,8 +97,9 @@ ifeq ($(ADK_TARGET_OS_BAREMETAL),y)
 GCC_FINAL_CONFOPTS:=	--disable-libatomic
 endif
 
-# libatomic's configure.tgt knows *-linux* only, not *-uclinux*
-ifneq ($(findstring uclinux,$(GNU_TARGET_NAME)),)
+# libatomic's configure.tgt knows *-linux* only, not *-uclinux*, and its
+# configure cannot link a test program for FLAT
+ifneq ($(findstring uclinux,$(GNU_TARGET_NAME))$(ADK_TARGET_BINFMT_FLAT),)
 GCC_FINAL_CONFOPTS:=	$(subst --enable-libatomic,--disable-libatomic,$(GCC_FINAL_CONFOPTS))
 endif
 
