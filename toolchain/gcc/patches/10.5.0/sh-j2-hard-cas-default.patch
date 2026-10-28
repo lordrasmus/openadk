@@ -1,0 +1,12 @@
+--- a/gcc/config/sh/linux.h	2026-10-28 08:19:54.836893368 +0100
++++ b/gcc/config/sh/linux.h	2026-10-28 08:19:54.993897090 +0100
+@@ -130,6 +130,9 @@
+ 	{								\
+ 	  if (TARGET_SH3)						\
+ 	    sh_atomic_model_str = "soft-gusa";				\
++	  /* SR is privileged, and an SMP kernel has no gUSA.  */	\
++	  else if (TARGET_SHJ2)						\
++	    sh_atomic_model_str = "hard-cas";				\
+ 	  else if (TARGET_SH1)						\
+ 	    sh_atomic_model_str = "soft-imask";				\
+ 	}								\
