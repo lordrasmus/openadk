@@ -1,5 +1,5 @@
 --- a/elf2flt.c	2026-10-28 01:21:02.321472823 +0100
-+++ b/elf2flt.c	2026-10-28 01:21:17.248835682 +0100
++++ b/elf2flt.c	2026-10-28 08:19:06.925753969 +0100
 @@ -694,6 +694,10 @@
  					goto bad_resolved_reloc;
  #elif defined(TARGET_m68k)
@@ -22,6 +22,21 @@
  					continue;
  				default:
  					goto bad_resolved_reloc;
+@@ -1304,6 +1312,14 @@
+ 					sym_addr += sym_vma + q->addend;
+ 					sym_addr -= q->address;
+ 					break;
++				/* thread-pointer offsets and GOT offsets, fixed at
++				   link time in a static program */
++				case R_SH_TLS_GD_32:
++				case R_SH_TLS_LD_32:
++				case R_SH_TLS_LDO_32:
++				case R_SH_TLS_IE_32:
++				case R_SH_TLS_LE_32:
++					continue;
+ #endif /* TARGET_sh2 / TARGET_sh2eb */
+ 
+ #ifdef TARGET_e1
 --- a/elf2flt.ld.in	2026-10-28 01:21:02.321472823 +0100
 +++ b/elf2flt.ld.in	2026-10-28 01:21:02.323472872 +0100
 @@ -193,6 +193,26 @@
