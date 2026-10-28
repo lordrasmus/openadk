@@ -1,0 +1,11 @@
+--- a/gcc/config/sh/sync.md	2026-10-28 08:40:13.515868996 +0100
++++ b/gcc/config/sh/sync.md	2026-10-28 08:40:13.685873034 +0100
+@@ -327,7 +327,7 @@
+ (define_insn "shj2_cas"
+   [(set (match_operand:SI 0 "register_operand" "=&r")
+   (unspec_volatile:SI
+-   [(match_operand:SI 1 "register_operand" "=r")
++   [(match_operand:SI 1 "register_operand" "z")
+    (match_operand:SI 2 "register_operand" "r")
+    (match_operand:SI 3 "register_operand" "0")]
+    UNSPECV_CMPXCHG_1))
