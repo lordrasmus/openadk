@@ -1,0 +1,15 @@
+diff --git a/libgcc/config/bfin/linux-unwind.h b/libgcc/config/bfin/linux-unwind.h
+index 600a4d25d576..121e26167bd9 100644
+--- a/libgcc/config/bfin/linux-unwind.h
++++ b/libgcc/config/bfin/linux-unwind.h
+@@ -156,7 +156,9 @@ bfin_fallback_frame_state (struct _Unwind_Context *context,
+   fs->regs.reg[48].loc.offset = (long)&sc->sc_lb0 - new_cfa;
+   fs->regs.how[49] = REG_SAVED_OFFSET;
+   fs->regs.reg[49].loc.offset = (long)&sc->sc_lb1 - new_cfa;
+-  fs->retaddr_column = 35;
++  /* Resume at the interrupted PC, not at its caller in RETS.  */
++  fs->retaddr_column = 36;
++  fs->signal_frame = 1;
+ 
+   return _URC_NO_REASON;
+ }
