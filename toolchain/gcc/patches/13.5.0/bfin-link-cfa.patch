@@ -1,0 +1,18 @@
+diff --git a/gcc/config/bfin/bfin.cc b/gcc/config/bfin/bfin.cc
+index 7c9ef1dfcee2..9b3dfb9206c2 100644
+--- a/gcc/config/bfin/bfin.cc
++++ b/gcc/config/bfin/bfin.cc
+@@ -828,6 +828,13 @@ emit_link_insn (rtx spreg, HOST_WIDE_INT frame_size)
+     {
+       rtx set = XVECEXP (PATTERN (insn), 0, i);
+       gcc_assert (GET_CODE (set) == SET);
++      /* LINK also points FP at the frame.  Unless FP stays the frame
++	 pointer, the register allocator uses it for something else, so
++	 the CFA must stay expressed in terms of SP.  */
++      if (!frame_pointer_needed
++	  && REG_P (SET_DEST (set))
++	  && REGNO (SET_DEST (set)) == REG_FP)
++	continue;
+       RTX_FRAME_RELATED_P (set) = 1;
+     }
+ 
