@@ -1,0 +1,110 @@
+c6x: two fixes for the EABI unwinder
+
+libgcc: unwind through a Linux signal frame.  The trampoline the kernel puts
+on the stack has no unwind table entry, so an exception, a thread
+cancellation or a backtrace from a signal handler ended there.
+
+gcc: no __c6xabi_push_rts in functions with unwind information.  With -Os the
+prologue calls it to save the registers, but describes nothing of that: the
+table entry said that no register is saved and the unwinder never left the
+function.
+
+diff --git gcc/config/c6x/c6x.c gcc/config/c6x/c6x.c
+index 2732d292a337..9a62fc34e835 100644
+--- gcc-7.5.0.orig/gcc/config/c6x/c6x.c
++++ gcc-7.5.0/gcc/config/c6x/c6x.c
+@@ -2734,6 +2734,11 @@ c6x_save_reg (unsigned int regno)
+ static bool
+ use_push_rts_p (int nregs)
+ {
++  /* The call to __c6xabi_push_rts gives no unwind information: the table
++     entry of the function would say that it saves nothing.  */
++  if (flag_unwind_tables || flag_exceptions)
++    return false;
++
+   if (TARGET_INSNS_64PLUS && optimize_function_for_size_p (cfun)
+       && !cfun->machine->contains_sibcall
+       && !cfun->returns_struct
+diff --git libgcc/config/c6x/unwind-c6x.c libgcc/config/c6x/unwind-c6x.c
+index 960a45a574c5..2e01edf27bda 100644
+--- gcc-7.5.0.orig/libgcc/config/c6x/unwind-c6x.c
++++ gcc-7.5.0/libgcc/config/c6x/unwind-c6x.c
+@@ -64,8 +64,55 @@ restore_non_core_regs (phase1_vrs * vrs __attribute__((unused)))
+ {
+ }
+ 
++#ifdef __linux__
++/* Linux puts the trampoline for the return from a signal handler on the
++   stack: MVK __NR_rt_sigreturn,B0 and SWE.  */
++#define UNWIND_SIGFRAME_P(pc)					\
++  ((pc) != 0 && ((pc) & 3) == 0					\
++   && ((const _uw *) (pc))[0] == (0x0000002a | (139 << 7))	\
++   && ((const _uw *) (pc))[1] == 0x10000000)
++#define UNWIND_SIGFRAME_PR __gnu_c6x_sigframe_pr
++
++static _Unwind_Reason_Code __gnu_c6x_sigframe_pr (_Unwind_State,
++    _Unwind_Control_Block *, _Unwind_Context *);
++#endif
++
+ #include "unwind-arm-common.inc"
+ 
++#ifdef __linux__
++/* Personality routine for the signal trampoline: go on in the interrupted
++   function.  A10 to A15 and B10 to B14 are not in the kernel's struct
++   sigcontext; the handler has kept them, so they are right already.  */
++static _Unwind_Reason_Code
++__gnu_c6x_sigframe_pr (_Unwind_State state __attribute__ ((unused)),
++		       _Unwind_Control_Block *ucbp __attribute__ ((unused)),
++		       _Unwind_Context *context)
++{
++  /* The registers in struct sigcontext behind sc_mask, up to B9.  */
++  static const unsigned char regs[] =
++    {
++      R_SP, 4, R_B0 + 4, 6, R_B0 + 6, 8, R_B0 + 8,
++      0, 1, 2, 3, 5, 7, 9,
++      R_B0, R_B0 + 1, R_B0 + 2, R_B0 + 3, R_B0 + 5, R_B0 + 7, R_B0 + 9
++    };
++  phase1_vrs *vrs = (phase1_vrs *) context;
++  /* The handler was entered with SP 8 bytes below struct rt_sigframe,
++     whose second member points to the ucontext.  There uc_flags, uc_link
++     and uc_stack are 5 words.  */
++  const _uw *sc = ((const _uw **) VRS_SP (vrs))[3] + 5;
++  unsigned int i;
++
++  for (i = 0; i < sizeof (regs); i++)
++    vrs->core.reg[regs[i]] = sc[1 + i];
++
++  /* Behind B9 come A16 to A31, B16 to B31, CSR and PC.  This PC is not a
++     return address: add what get_eit_entry subtracts, or a function
++     interrupted at its first instruction is taken for the one before.  */
++  VRS_PC (vrs) = sc[1 + sizeof (regs) + 32 + 1] + 2;
++  return _URC_CONTINUE_UNWIND;
++}
++#endif
++
+ /* ABI defined personality routines.  */
+ extern _Unwind_Reason_Code __c6xabi_unwind_cpp_pr0 (_Unwind_State,
+     _Unwind_Control_Block *, _Unwind_Context *);// __attribute__((weak));
+diff --git libgcc/unwind-arm-common.inc libgcc/unwind-arm-common.inc
+index 83eb7bd5172c..b5c417f8a5d9 100644
+--- gcc-7.5.0.orig/libgcc/unwind-arm-common.inc
++++ gcc-7.5.0/libgcc/unwind-arm-common.inc
+@@ -197,7 +197,17 @@ get_eit_entry (_Unwind_Control_Block *ucbp, _uw return_address)
+ {
+   const __EIT_entry * eitp;
+   int nrec;
+-  
++
++#ifdef UNWIND_SIGFRAME_PR
++  /* The signal trampoline of the kernel has no table entry.  */
++  if (UNWIND_SIGFRAME_P (return_address))
++    {
++      ucbp->pr_cache.fnstart = return_address;
++      UCB_PR_ADDR (ucbp) = (_uw) &UNWIND_SIGFRAME_PR;
++      return _URC_OK;
++    }
++#endif
++
+   /* The return address is the address of the instruction following the
+      call instruction (plus one in thumb mode).  If this was the last
+      instruction in the function the address will lie in the following
