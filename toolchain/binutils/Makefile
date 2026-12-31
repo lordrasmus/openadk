@@ -58,6 +58,7 @@ endif
 		--disable-werror \
 		--disable-gprof \
 		--enable-gprofng=no \
+		--without-debuginfod \
 		--disable-install-libiberty \
 		${CONFOPTS} \
 	);
