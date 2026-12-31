@@ -1,0 +1,18 @@
+libgcc: sh: no _Unwind_gnu_Find_got() in the DWARF unwinder
+
+The __FDPIC__ block is for ARM: only its unwinder has the function. sh
+defines __FDPIC__ as well, so libgcc_s.so got an undefined reference and
+nothing could be linked against it. On sh the encoding is datarel, and the
+base passed in is already the GOT address.
+
+--- gcc-10.5.0.orig/libgcc/unwind-pe.h
++++ gcc-10.5.0/libgcc/unwind-pe.h
+@@ -262,7 +262,7 @@
+ 
+       if (result != 0)
+ 	{
+-#if __FDPIC__
++#if __FDPIC__ && !defined __SH_FDPIC__
+ 	  /* FDPIC relative addresses imply taking the GOT address
+ 	     into account.  */
+ 	  if ((encoding & DW_EH_PE_pcrel) && (encoding & DW_EH_PE_indirect))
